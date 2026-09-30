@@ -58,13 +58,19 @@ const layer: Layer.Layer<
     const global = yield* Global.Service
     const flags = yield* RuntimeFlags.Service
     const http = HttpClient.filterStatusOk(withTransientReadRetry(yield* HttpClient.HttpClient))
+    // The names live in the brand layer so this path and the v2 instruction
+    // context read one list (Brand.instructions).
+    const cohabit = flags.disableClaudeCodePrompt ? [] : Brand.instructions.cohabit
     const globalFiles = [
-      path.join(global.config, "AGENTS.md"),
-      ...(!flags.disableClaudeCodePrompt ? [path.join(global.home, ".claude", "CLAUDE.md")] : []),
+      path.join(global.config, Brand.instructions.file),
+      ...cohabit.flatMap((name) => {
+        const elsewhere = Brand.instructions.globalDirs[name]
+        return elsewhere ? [path.join(global.home, elsewhere, name)] : []
+      }),
     ]
     const instructionFiles = [
-      "AGENTS.md",
-      ...(!flags.disableClaudeCodePrompt ? ["CLAUDE.md"] : []),
+      Brand.instructions.file,
+      ...cohabit,
       "CONTEXT.md", // deprecated
     ]
 

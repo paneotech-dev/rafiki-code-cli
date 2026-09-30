@@ -124,6 +124,10 @@ export const Info = Schema.Struct({
   instructions: Schema.optional(Schema.mutable(Schema.Array(Schema.String))).annotate({
     description: "Additional instruction files or patterns to include",
   }),
+  instruction_files: Schema.optional(Schema.mutable(Schema.Array(Schema.String))).annotate({
+    description:
+      "Instruction file names discovered in the project tree and in the global config directory, most authoritative first. Defaults to AGENTS.md then CLAUDE.md; naming only AGENTS.md stops the others being read.",
+  }),
   layout: Schema.optional(ConfigLayoutV1.Layout).annotate({ description: "@deprecated Always uses stretch layout." }),
   permission: Schema.optional(ConfigPermissionV1.Info),
   tools: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),

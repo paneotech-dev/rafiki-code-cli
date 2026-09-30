@@ -98,6 +98,10 @@ export class Info extends Schema.Class<Info>("Config.Info")({
   instructions: Schema.String.pipe(Schema.Array, Schema.optional).annotate({
     description: "Additional paths or URLs supplying ambient instructions",
   }),
+  instruction_files: Schema.String.pipe(Schema.Array, Schema.optional).annotate({
+    description:
+      "Instruction file names discovered in the project tree and in the global config directory, most authoritative first",
+  }),
   references: ConfigReference.Info.pipe(Schema.optional).annotate({
     description: "Named local directories or Git repositories available as external context",
   }),

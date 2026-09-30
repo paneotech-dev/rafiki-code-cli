@@ -198,6 +198,31 @@ export const Brand = {
       return path.join(root, Brand.project.dir)
     },
   },
+  // Instruction files read as ambient context. Ours leads because it is the
+  // file this tool documents; the cohabiting names belong to other agents and
+  // are read as additional context, so a repository driven by more than one of
+  // them carries one copy of its guidance instead of two that drift apart.
+  // Config directories never collide (.rafikicode and .opencode against
+  // .claude), so the instruction file is the only thing that has to be shared.
+  instructions: {
+    // Ours. Always read, and listed before the cohabiting names.
+    file: "AGENTS.md",
+    // Names other agents keep project guidance in.
+    cohabit: ["CLAUDE.md"] as readonly string[],
+    // Where a name's user level copy lives when the agent that owns it keeps
+    // one outside our config directory. Claude Code writes user memory to
+    // ~/.claude/CLAUDE.md, which the v1 session path already reads.
+    globalDirs: { "CLAUDE.md": ".claude" } as Record<string, string | undefined>,
+    // The names to look for when config does not name its own. The env
+    // switches the v1 session path honours drop the cohabiting names here too,
+    // so one switch covers both paths.
+    names(): string[] {
+      const off = [Brand.env.disableClaudeCode, "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT"]
+      if (off.some((name) => ["1", "true"].includes(process.env[name]?.toLowerCase() ?? "")))
+        return [Brand.instructions.file]
+      return [Brand.instructions.file, ...Brand.instructions.cohabit]
+    },
+  },
   // JSON schemas written as $schema into generated config files, pinned to the
   // release tag of the running binary (see schemaURL). Regenerate before tagging
   // with: bun run packages/opencode/script/schema.ts schema/config.json schema/tui.json
@@ -297,6 +322,9 @@ export const Brand = {
     // Alias of OPENCODE_DISABLE_PROJECT_CONFIG: nothing is loaded from the working
     // tree (docs/security/workspace-trust.md).
     disableProjectConfig: "RAFIKICODE_DISABLE_PROJECT_CONFIG",
+    // Alias of OPENCODE_DISABLE_CLAUDE_CODE: the cohabiting instruction files
+    // (Brand.instructions.cohabit) are not read.
+    disableClaudeCode: "RAFIKICODE_DISABLE_CLAUDE_CODE",
     // Trusts the workspace of this run (1 or true), or the listed directories,
     // for project code and settings (brand/trust.ts, docs/security/workspace-trust.md).
     trustWorkspace: "RAFIKICODE_TRUST_WORKSPACE",

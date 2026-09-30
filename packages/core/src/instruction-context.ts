@@ -1,7 +1,9 @@
 export * as InstructionContext from "./instruction-context"
 
-import { Array, Effect, Layer, Schema } from "effect"
+import { Array, Effect, Layer, Option, Schema } from "effect"
 import { isAbsolute, join, relative, sep } from "path"
+import { Brand } from "./brand/brand"
+import { Config } from "./config"
 import { FSUtil } from "./fs-util"
 import { Flag } from "./flag/flag"
 import { Global } from "./global"
@@ -25,6 +27,9 @@ const layer = Layer.effectDiscard(
     const global = yield* Global.Service
     const location = yield* Location.Service
     const registry = yield* SystemContextRegistry.Service
+    // Optional so the aggregate still loads where no config is wired, matching
+    // ToolOutputStore; nodeWithoutConfig is the node for those contexts.
+    const config = yield* Effect.serviceOption(Config.Service)
 
     const source = (value: ReadonlyArray<File> | SystemContext.Unavailable) =>
       SystemContext.make({
@@ -37,7 +42,29 @@ const layer = Layer.effectDiscard(
         removed: () => "Previously loaded instructions no longer apply.",
       })
 
+    // Authored config replaces the brand default outright, so naming only our
+    // own file is how a user stops the cohabiting ones being read, and a team
+    // that keeps guidance somewhere else can name that instead. An authored
+    // empty list means no ambient instruction file at all, which is why it is
+    // not treated as an absent setting.
+    const targets = Effect.fn("InstructionContext.targets")(function* () {
+      if (Option.isNone(config)) return Brand.instructions.names()
+      const entries = yield* config.value.entries().pipe(Effect.catch(() => Effect.succeed([] as Config.Entry[])))
+      const authored = Config.latest(entries, "instruction_files")
+      return authored ? authored.filter((name) => name.trim() !== "") : Brand.instructions.names()
+    })
+
+    // Every name is looked for in our own config directory. A name whose owner
+    // keeps user level guidance elsewhere is looked for there as well, so a
+    // global CLAUDE.md is found where Claude Code actually writes it.
+    const globalPaths = (names: readonly string[]) =>
+      names.flatMap((name) => {
+        const elsewhere = Brand.instructions.globalDirs[name]
+        return [join(global.config, name), ...(elsewhere ? [join(global.home, elsewhere, name)] : [])]
+      })
+
     const observe = Effect.fn("InstructionContext.observe")(function* () {
+      const names = yield* targets()
       const start = yield* fs.resolve(location.directory)
       const stop = yield* fs.resolve(location.project.directory)
       const fromProject = relative(stop, start)
@@ -48,14 +75,20 @@ const layer = Layer.effectDiscard(
           Flag.OPENCODE_DISABLE_PROJECT_CONFIG || !insideProject
             ? []
             : yield* fs.up({
-                targets: ["AGENTS.md"],
+                targets: names,
                 start,
                 stop,
               }),
           fs.resolve,
         ),
       )
-      const paths = Array.dedupe([yield* fs.resolve(join(global.config, "AGENTS.md")), ...discovered])
+      // fs.up finishes one directory before climbing to its parent and keeps
+      // the target order inside each, so a directory's AGENTS.md is listed
+      // ahead of its CLAUDE.md and the existing nearest-first order over the
+      // walk is untouched. Resolving to real paths before deduping is what
+      // keeps a repository where one name is a symlink to the other from
+      // loading the same text twice.
+      const paths = Array.dedupe([...(yield* Effect.forEach(globalPaths(names), fs.resolve)), ...discovered])
       const files = yield* Effect.forEach(
         paths,
         (path) =>
@@ -91,6 +124,13 @@ const layer = Layer.effectDiscard(
 )
 
 export const node = makeLocationNode({
+  name: "instruction-context",
+  layer,
+  deps: [FSUtil.node, Global.node, Location.node, SystemContextRegistry.node, Config.node],
+})
+
+/** For contexts with no authored configuration; the brand default names are used. */
+export const nodeWithoutConfig = makeLocationNode({
   name: "instruction-context",
   layer,
   deps: [FSUtil.node, Global.node, Location.node, SystemContextRegistry.node],

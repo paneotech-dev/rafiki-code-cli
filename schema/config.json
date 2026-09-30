@@ -1184,6 +1184,13 @@
           },
           "description": "Additional instruction files or patterns to include"
         },
+        "instruction_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Instruction file names discovered in the project tree and in the global config directory, most authoritative first. Defaults to AGENTS.md then CLAUDE.md; naming only AGENTS.md stops the others being read."
+        },
         "layout": {
           "$ref": "#/$defs/LayoutConfig",
           "description": "@deprecated Always uses stretch layout."

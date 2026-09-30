@@ -4,6 +4,7 @@ import fs from "fs/promises"
 import path from "path"
 import { AppNodeBuilder } from "@opencode-ai/core/effect/app-node-builder"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
+import { Brand } from "@opencode-ai/core/brand/brand"
 import { FSUtil } from "@opencode-ai/core/fs-util"
 import { Global } from "@opencode-ai/core/global"
 import { InstructionContext } from "@opencode-ai/core/instruction-context"
@@ -21,12 +22,21 @@ const instructionLayer = (input: {
   config: string
   locationServiceLayer: Layer.Layer<Location.Service>
   filesystemLayer?: Layer.Layer<FSUtil.Service>
+  // The Config service walks the tree with the same fs.up that discovery uses,
+  // so a case that stubs the filesystem passes the node that reads no
+  // configuration and sees its own walk rather than Config's.
+  instructionNode?: typeof InstructionContext.node
 }) =>
-  AppNodeBuilder.build(LayerNode.group([SystemContextRegistry.node, InstructionContext.node]), [
-    [Global.node, Global.layerWith({ config: input.config })],
-    [Location.node, input.locationServiceLayer],
-    ...(input.filesystemLayer ? [[FSUtil.node, input.filesystemLayer] as const] : []),
-  ])
+  AppNodeBuilder.build(
+    LayerNode.group([SystemContextRegistry.node, input.instructionNode ?? InstructionContext.node]),
+    [
+      // A global CLAUDE.md is read from <home>/.claude, so home points at the
+      // temporary global directory and never at the machine running the tests.
+      [Global.node, Global.layerWith({ config: input.config, home: input.config })],
+      [Location.node, input.locationServiceLayer],
+      ...(input.filesystemLayer ? [[FSUtil.node, input.filesystemLayer] as const] : []),
+    ],
+  )
 
 describe("InstructionContext", () => {
   it.live("loads global and upward project AGENTS.md files as one aggregate context", () =>
@@ -152,6 +162,7 @@ describe("InstructionContext", () => {
         Effect.provide(
           instructionLayer({
             config: "/global",
+            instructionNode: InstructionContext.nodeWithoutConfig,
             filesystemLayer: failingFS,
             locationServiceLayer: Layer.succeed(
               Location.Service,
@@ -192,6 +203,7 @@ describe("InstructionContext", () => {
         Effect.provide(
           instructionLayer({
             config: "/global",
+            instructionNode: InstructionContext.nodeWithoutConfig,
             filesystemLayer: racingFS,
             locationServiceLayer: Layer.succeed(
               Location.Service,
@@ -236,6 +248,7 @@ describe("InstructionContext", () => {
         Effect.provide(
           instructionLayer({
             config: "/global",
+            instructionNode: InstructionContext.nodeWithoutConfig,
             filesystemLayer: observingFS,
             locationServiceLayer: Layer.succeed(
               Location.Service,
@@ -248,7 +261,7 @@ describe("InstructionContext", () => {
       )
 
       expect(observed).toEqual({
-        targets: ["AGENTS.md"],
+        targets: ["AGENTS.md", "CLAUDE.md"],
         start: FSUtil.resolve("/repo"),
         stop: FSUtil.resolve("/repo"),
       })
@@ -266,6 +279,7 @@ describe("InstructionContext", () => {
         Effect.provide(
           instructionLayer({
             config: "/global",
+            instructionNode: InstructionContext.nodeWithoutConfig,
             filesystemLayer: Layer.effect(
               FSUtil.Service,
               FSUtil.Service.pipe(
@@ -298,6 +312,7 @@ describe("InstructionContext", () => {
         Effect.provide(
           instructionLayer({
             config: "/global",
+            instructionNode: InstructionContext.nodeWithoutConfig,
             filesystemLayer: Layer.effect(
               FSUtil.Service,
               FSUtil.Service.pipe(
@@ -319,5 +334,224 @@ describe("InstructionContext", () => {
 
       expect(scanned).toBe(false)
     }),
+  )
+
+  it.live("reads a project CLAUDE.md where the repository keeps no AGENTS.md", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const global = path.join(tmp.path, "global")
+          const project = path.join(tmp.path, "project")
+          const claudeFile = path.join(project, "CLAUDE.md")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(global, { recursive: true })
+            await fs.mkdir(project, { recursive: true })
+            await fs.writeFile(claudeFile, "claude")
+          })
+
+          const context = yield* SystemContextRegistry.Service.pipe(
+            Effect.flatMap((service) => service.load()),
+            Effect.provide(
+              instructionLayer({
+                config: global,
+                locationServiceLayer: Layer.succeed(
+                  Location.Service,
+                  Location.Service.of(location({ directory: AbsolutePath.make(project) })),
+                ),
+              }),
+            ),
+          )
+
+          expect((yield* SystemContext.initialize(context)).baseline).toBe(`Instructions from: ${claudeFile}\nclaude`)
+        }),
+      ),
+    ),
+  )
+
+  it.live("lists our own file before a cohabiting one in every directory it walks", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const global = path.join(tmp.path, "global")
+          const project = path.join(tmp.path, "project")
+          const middle = path.join(project, "packages")
+          const directory = path.join(middle, "core")
+          const globalAgents = path.join(global, "AGENTS.md")
+          const globalClaude = path.join(global, ".claude", "CLAUDE.md")
+          const projectAgents = path.join(project, "AGENTS.md")
+          const projectClaude = path.join(project, "CLAUDE.md")
+          const middleAgents = path.join(middle, "AGENTS.md")
+          const packageClaude = path.join(directory, "CLAUDE.md")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.join(global, ".claude"), { recursive: true })
+            await fs.mkdir(directory, { recursive: true })
+            await fs.writeFile(globalAgents, "global agents")
+            await fs.writeFile(globalClaude, "global claude")
+            await fs.writeFile(projectAgents, "project agents")
+            await fs.writeFile(projectClaude, "project claude")
+            await fs.writeFile(middleAgents, "middle agents")
+            await fs.writeFile(packageClaude, "package claude")
+          })
+
+          const context = yield* SystemContextRegistry.Service.pipe(
+            Effect.flatMap((service) => service.load()),
+            Effect.provide(
+              instructionLayer({
+                config: global,
+                locationServiceLayer: Layer.succeed(
+                  Location.Service,
+                  Location.Service.of(
+                    location(
+                      { directory: AbsolutePath.make(directory) },
+                      { projectDirectory: AbsolutePath.make(project) },
+                    ),
+                  ),
+                ),
+              }),
+            ),
+          )
+
+          expect((yield* SystemContext.initialize(context)).baseline).toBe(
+            [
+              `Instructions from: ${globalAgents}\nglobal agents`,
+              `Instructions from: ${globalClaude}\nglobal claude`,
+              `Instructions from: ${packageClaude}\npackage claude`,
+              `Instructions from: ${middleAgents}\nmiddle agents`,
+              `Instructions from: ${projectAgents}\nproject agents`,
+              `Instructions from: ${projectClaude}\nproject claude`,
+            ].join("\n\n"),
+          )
+        }),
+      ),
+    ),
+  )
+
+  it.live("loads one file where AGENTS.md is a symlink to CLAUDE.md", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const global = path.join(tmp.path, "global")
+          const project = path.join(tmp.path, "project")
+          const claudeFile = path.join(project, "CLAUDE.md")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(global, { recursive: true })
+            await fs.mkdir(project, { recursive: true })
+            await fs.writeFile(claudeFile, "shared")
+            await fs.symlink(claudeFile, path.join(project, "AGENTS.md"))
+          })
+
+          const context = yield* SystemContextRegistry.Service.pipe(
+            Effect.flatMap((service) => service.load()),
+            Effect.provide(
+              instructionLayer({
+                config: global,
+                locationServiceLayer: Layer.succeed(
+                  Location.Service,
+                  Location.Service.of(location({ directory: AbsolutePath.make(project) })),
+                ),
+              }),
+            ),
+          )
+
+          // Both names exist, both resolve to the one real file, so the text is
+          // admitted once under the path it actually lives at.
+          expect((yield* SystemContext.initialize(context)).baseline).toBe(`Instructions from: ${claudeFile}\nshared`)
+        }),
+      ),
+    ),
+  )
+
+  it.live("reads only the instruction files the project config names", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const global = path.join(tmp.path, "global")
+          const project = path.join(tmp.path, "project")
+          const agentsFile = path.join(project, "AGENTS.md")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(global, { recursive: true })
+            await fs.mkdir(project, { recursive: true })
+            await fs.writeFile(agentsFile, "agents")
+            await fs.writeFile(path.join(project, "CLAUDE.md"), "claude")
+            await fs.writeFile(
+              path.join(project, Brand.project.files[0]),
+              JSON.stringify({ instruction_files: ["AGENTS.md"] }),
+            )
+          })
+
+          const context = yield* SystemContextRegistry.Service.pipe(
+            Effect.flatMap((service) => service.load()),
+            Effect.provide(
+              instructionLayer({
+                config: global,
+                locationServiceLayer: Layer.succeed(
+                  Location.Service,
+                  Location.Service.of(location({ directory: AbsolutePath.make(project) })),
+                ),
+              }),
+            ),
+          )
+
+          expect((yield* SystemContext.initialize(context)).baseline).toBe(`Instructions from: ${agentsFile}\nagents`)
+        }),
+      ),
+    ),
+  )
+
+  it.live("honors the Claude Code env switch the v1 session path already reads", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          const previous = process.env[Brand.env.disableClaudeCode]
+          const global = path.join(tmp.path, "global")
+          const project = path.join(tmp.path, "project")
+          const agentsFile = path.join(project, "AGENTS.md")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(global, { recursive: true })
+            await fs.mkdir(project, { recursive: true })
+            await fs.writeFile(agentsFile, "agents")
+            await fs.writeFile(path.join(project, "CLAUDE.md"), "claude")
+          })
+          process.env[Brand.env.disableClaudeCode] = "1"
+
+          const context = yield* SystemContextRegistry.Service.pipe(
+            Effect.flatMap((service) => service.load()),
+            Effect.provide(
+              instructionLayer({
+                config: global,
+                instructionNode: InstructionContext.nodeWithoutConfig,
+                locationServiceLayer: Layer.succeed(
+                  Location.Service,
+                  Location.Service.of(location({ directory: AbsolutePath.make(project) })),
+                ),
+              }),
+            ),
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (previous === undefined) delete process.env[Brand.env.disableClaudeCode]
+                else process.env[Brand.env.disableClaudeCode] = previous
+              }),
+            ),
+          )
+
+          expect((yield* SystemContext.initialize(context)).baseline).toBe(`Instructions from: ${agentsFile}\nagents`)
+        }),
+      ),
+    ),
   )
 })
