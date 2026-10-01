@@ -29,6 +29,7 @@ import { lt } from "drizzle-orm"
 import { or } from "drizzle-orm"
 import { MessageTable, PartTable, SessionTable } from "@opencode-ai/core/session/sql"
 import { ProviderError } from "@/provider/error"
+import * as RafikiOffline from "@/rafiki/offline"
 import { iife } from "@/util/iife"
 import { errorMessage } from "@/util/error"
 import { isMedia } from "@/util/media"
@@ -607,6 +608,24 @@ export function fromError(
   e: unknown,
   ctx: { providerID: ProviderV2.ID; aborted?: boolean },
 ): NonNullable<Assistant["error"]> {
+  // A gateway call that never got an answer is named before the cases below,
+  // which would otherwise print the socket's own words: "Provider response
+  // headers timed out after 12000ms" and "getaddrinfo ETIMEOUT gateway..." are
+  // both true and neither tells the user whether to reconnect, sign in to a
+  // wifi portal, or simply wait (rafiki/offline.ts). Only the Rafiki provider
+  // is re-worded; every other provider keeps upstream behaviour. An abort the
+  // user asked for is left alone.
+  const offline = ctx.aborted || (e instanceof DOMException && e.name === "AbortError") ? undefined : RafikiOffline.fromThrown(e, ctx.providerID)
+  if (offline) {
+    return new APIError(
+      {
+        message: offline.message,
+        isRetryable: offline.isRetryable,
+        metadata: offline.metadata,
+      },
+      { cause: e },
+    ).toObject()
+  }
   switch (true) {
     case e instanceof DOMException && e.name === "AbortError":
       return new AbortedError(

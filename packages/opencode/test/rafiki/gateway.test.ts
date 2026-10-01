@@ -154,8 +154,11 @@ describe("rafikicode run through the gateway", () => {
       RAFIKICODE_GATEWAY_URL: `http://127.0.0.1:${port}/v1`,
     })
     expect(result.exitCode).toBe(4)
-    expect(result.all).toContain(`Cannot reach the model gateway at http://127.0.0.1:${port}/v1`)
-    expect(result.all).toContain("RAFIKICODE_GATEWAY_URL which is set")
+    // A port that refuses the connection means the network works and the
+    // gateway does not, which is one of four conditions now told apart; being
+    // offline and being behind a portal read differently (rafiki/offline.ts).
+    expect(result.all).toContain(`the model gateway at http://127.0.0.1:${port}/v1 is not answering`)
+    expect(result.all).toContain("RAFIKICODE_GATEWAY_URL")
     expect(result.all).not.toContain("sk-unreachable-stub")
     expect(result.all).not.toContain("    at ")
     const seconds = (Date.now() - started) / 1000

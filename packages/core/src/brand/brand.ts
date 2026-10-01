@@ -285,6 +285,10 @@ export const Brand = {
     apiKey: "RAFIKICODE_API_KEY",
     // Overrides the gateway base URL, used for local mocks and staging.
     gatewayURL: "RAFIKICODE_GATEWAY_URL",
+    // Milliseconds to wait for the gateway to answer the first call of a
+    // process at all, before reporting that it cannot be reached. "off" or 0
+    // waits as long as the model call's own budget (rafiki/offline.ts).
+    connectTimeout: "RAFIKICODE_GATEWAY_CONNECT_TIMEOUT",
     // Overrides the release API URL (mock release servers in tests).
     releaseAPI: "RAFIKICODE_RELEASE_API",
     // Overrides the release download base URL (mock release servers in tests).

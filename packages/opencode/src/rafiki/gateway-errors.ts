@@ -4,6 +4,7 @@
 // provider only; every other provider keeps upstream behaviour.
 import { Brand } from "@opencode-ai/core/brand/brand"
 import * as Contract from "./contract"
+import * as Offline from "./offline"
 
 export interface GatewayFailure {
   code: string
@@ -14,9 +15,34 @@ export interface GatewayFailure {
 
 export interface GatewayErrorInput {
   message?: string
+  // The socket or TLS error code behind the failure, when the caller has one.
+  code?: string
+  // The error this one wrapped. An APICallError carries the socket failure
+  // here, and the code on it is the only thing that tells a name that does not
+  // resolve apart from a connection that was refused.
+  cause?: unknown
+  name?: string
   statusCode?: number
   responseBody?: string
   responseHeaders?: Record<string, string>
+}
+
+// The first errno-style code in the error and everything it wrapped. Bun and
+// undici put the real cause (ENOTFOUND, ECONNREFUSED, a TLS code) two or three
+// links down, and the outermost message never names it.
+function codeOf(input: GatewayErrorInput): string | undefined {
+  if (input.code) return input.code
+  let link: unknown = input.cause
+  for (let depth = 0; link && depth < 5; depth++) {
+    if (typeof link !== "object") break
+    const record = link as { code?: unknown; name?: unknown; cause?: unknown }
+    if (typeof record.code === "string") return record.code
+    // Our own header timeout is a named error, not a coded one.
+    if (typeof record.name === "string" && record.name === "ProviderHeaderTimeoutError") return record.name
+    link = record.cause
+  }
+  if (input.name === "ProviderHeaderTimeoutError") return input.name
+  return undefined
 }
 
 function parse(body?: string): { type?: string; message?: string } {
@@ -75,21 +101,32 @@ const UNREACHABLE = /^Cannot connect to API\b/i
 // Session errors built from socket and stream failures, not HTTP answers.
 const NETWORK_CODES = new Set(["ECONNRESET", "ProviderHeaderTimeoutError", "ProviderResponseStreamError"])
 
-export function unreachableMessage(detail?: string) {
-  const override = process.env[Brand.env.gatewayURL] ? `, and ${Brand.env.gatewayURL} which is set` : ""
-  const cause = detail ? ` (${detail.replace(UNREACHABLE, "").replace(/^[:\s]+/, "")})` : ""
-  return `Cannot reach the model gateway at ${Brand.gatewayURL()}${cause}. Check the network${override}.`
+// Why the gateway could not be reached, in the user's terms. The three network
+// conditions need three different things done about them, so they are named
+// separately rather than collapsed into "check the network" (rafiki/offline.ts).
+// The AI SDK's own guess ("Was there a typo in the url or port?") is dropped:
+// offline there is no typo, and sending someone to check a URL they never typed
+// is the whole of what went wrong with this message before.
+export function unreachableMessage(detail?: string, code?: string) {
+  const reach = Offline.classify({ code, message: detail }) ?? "unreachable"
+  return Offline.short(reach, Brand.gatewayURL())
 }
 
 // Undefined means "not a condition the contract names": upstream handling applies.
 export function classify(input: GatewayErrorInput): GatewayFailure | undefined {
   const status = input.statusCode
-  if (!status && UNREACHABLE.test(input.message ?? "")) {
+  // Any connection that never produced an HTTP answer, not only the AI SDK's
+  // own wording: a DNS failure, a dropped connection and a refused one all
+  // arrive here and each gets its own message.
+  const reach = status === undefined ? Offline.classify({ code: codeOf(input), message: input.message }) : undefined
+  if (reach && reach !== "refused") {
+    const report = Offline.describe(reach, Brand.gatewayURL())
     return {
       code: Contract.ERROR.gatewayUnavailable,
-      message: unreachableMessage(input.message),
-      exitCode: Contract.EXIT.network,
-      isRetryable: true,
+      message: Offline.short(reach, Brand.gatewayURL()),
+      exitCode: report.exitCode,
+      // A wifi portal or a firewall does not clear itself while a turn waits.
+      isRetryable: report.isRetryable,
     }
   }
   if (!status) return undefined
@@ -152,9 +189,7 @@ export function classify(input: GatewayErrorInput): GatewayFailure | undefined {
 }
 
 // True when the error belongs to the Rafiki gateway provider.
-export function isRafikiProvider(providerID: string) {
-  return providerID === Brand.provider.id
-}
+export const isRafikiProvider = Offline.isRafikiProvider
 
 // The exit code for a session error object as the run command sees it
 // (`{ name, data: { statusCode, responseBody, metadata } }`), or undefined

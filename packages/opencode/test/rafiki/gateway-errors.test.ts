@@ -3,6 +3,7 @@
 import { describe, expect, test } from "bun:test"
 import * as GatewayErrors from "../../src/rafiki/gateway-errors"
 import * as Contract from "../../src/rafiki/contract"
+import { Brand } from "@opencode-ai/core/brand/brand"
 
 const body = (type: string, message: string) => JSON.stringify({ error: { message, type, param: null, code: "400" } })
 
@@ -78,9 +79,14 @@ describe("gateway error mapping", () => {
     expect(f?.code).toBe("gateway_unavailable")
     expect(f?.exitCode).toBe(Contract.EXIT.network)
     expect(f?.isRetryable).toBe(true)
-    expect(f?.message).toStartWith("Cannot reach the model gateway at ")
-    expect(f?.message).toContain("Unable to connect")
+    // The gateway address is named, and the AI SDK's own guess is not repeated:
+    // "Is the computer able to access the url?" and "Was there a typo" sent a
+    // user with no network to check a URL they never typed (rafiki/offline.ts).
+    expect(f?.message).toContain("the model gateway at ")
+    expect(f?.message).toContain(Brand.gatewayURL())
     expect(f?.message).not.toContain("Cannot connect to API")
+    expect(f?.message).not.toContain("able to access the url")
+    expect(f?.message).not.toContain("typo")
     // Socket failures that never became an HTTP answer are read back as network too.
     expect(GatewayErrors.exitCodeFor({ name: "APIError", data: { message: "Connection reset by server", metadata: { code: "ECONNRESET" } } })).toBe(4)
     expect(GatewayErrors.exitCodeFor({ name: "APIError", data: { message: "Cannot connect to API: refused" } })).toBe(4)

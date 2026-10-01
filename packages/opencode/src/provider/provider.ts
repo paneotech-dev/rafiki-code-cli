@@ -14,6 +14,7 @@ import { ModelsDev } from "@opencode-ai/core/models-dev"
 import { Auth } from "../auth"
 import { Env } from "../env"
 import { Brand } from "@opencode-ai/core/brand/brand"
+import * as GatewayOffline from "@/rafiki/offline"
 import * as BrandGuard from "@opencode-ai/core/brand/guard"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
 import { iife } from "@/util/iife"
@@ -1802,6 +1803,13 @@ const layer = Layer.effect(
         const headerTimeout = options["headerTimeout"] ?? 300_000
         delete options["chunkTimeout"]
         delete options["headerTimeout"]
+        // The Rafiki gateway is probed at the TCP level alongside the first
+        // call of this process, so a network that drops packets (a captive
+        // portal, a firewall) is reported in seconds instead of the five
+        // minutes the header budget above takes. The probe races the real
+        // request and only ever shortens a failure: a live gateway that is
+        // slow to answer keeps the full budget (rafiki/offline.ts).
+        const guardReach = GatewayOffline.isRafikiProvider(model.providerID)
 
         options["fetch"] = async (input: any, init?: BunFetchRequestInit) => {
           const fetchFn = customFetch ?? fetch
@@ -1814,6 +1822,11 @@ const layer = Layer.effect(
           if (opts.signal) signals.push(opts.signal)
           if (chunkAbortCtl) signals.push(chunkAbortCtl.signal)
           if (headerTimeoutCtl) signals.push(headerTimeoutCtl.signal)
+          if (guardReach && !GatewayOffline.reached()) {
+            const reachCtl = new AbortController()
+            GatewayOffline.guardFirstContact(String(input), reachCtl)
+            signals.push(reachCtl.signal)
+          }
           if (options["timeout"] !== undefined && options["timeout"] !== null && options["timeout"] !== false)
             signals.push(AbortSignal.timeout(options["timeout"]))
 
@@ -1826,6 +1839,9 @@ const layer = Layer.effect(
             // @ts-ignore see here: https://github.com/oven-sh/bun/issues/16682
             timeout: false,
           }).finally(() => headerTimeoutCtl?.clear())
+          // An answer of any status means the link works: from here on a long
+          // wait is the model thinking, not a dead network.
+          if (guardReach) GatewayOffline.markReached()
 
           if (!chunkAbortCtl) return res
           return wrapSSE(res, chunkTimeout, chunkAbortCtl)
