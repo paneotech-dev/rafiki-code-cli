@@ -322,3 +322,68 @@ describe("startup diagnosis", () => {
     }
   })
 })
+
+// A startup that died reaching for something over the network. Before this,
+// these reached the user as a failure with no diagnosis; the wording is shared
+// with the turn path (rafiki/offline.ts), so being offline reads the same
+// whether it stopped the start or stopped an answer.
+describe("a startup that failed on the network", () => {
+  test("no name resolution is reported as being offline, with the network exit code", async () => {
+    const result = await run(["run", "hi"], {
+      RAFIKICODE_TEST_STARTUP_ERROR: "getaddrinfo ENOTFOUND gateway.rafikiai.io",
+    })
+    expect(result.exitCode).toBe(4)
+    expect(result.all).toContain("is offline: this machine has no network connection")
+    expect(result.all).toContain("Reconnect")
+    // Not blamed on the address or the key, and no guess about a typo.
+    expect(result.all).toContain("Nothing is wrong with the address or with your key")
+    expect(result.all).not.toContain("typo")
+    // The original error is never swallowed.
+    expect(result.all).toContain("Original error: getaddrinfo ENOTFOUND gateway.rafikiai.io")
+    // The way out that needs no network and no render library.
+    expect(result.all).toContain('run "your task"')
+  })
+
+  test("a connection that is never answered points at a portal or a proxy", async () => {
+    const result = await run(["run", "hi"], {
+      RAFIKICODE_TEST_STARTUP_ERROR: "connect ETIMEDOUT 10.255.255.1:443",
+    })
+    expect(result.exitCode).toBe(4)
+    expect(result.all).toContain("cannot get out to the network")
+    expect(result.all).toContain("wants you to sign in")
+    expect(result.all).toContain("HTTPS_PROXY")
+  })
+
+  test("a refused connection says the network works and the gateway does not", async () => {
+    const result = await run(["run", "hi"], {
+      RAFIKICODE_TEST_STARTUP_ERROR: "connect ECONNREFUSED 127.0.0.1:4000",
+    })
+    expect(result.exitCode).toBe(4)
+    expect(result.all).toContain("is not answering")
+    expect(result.all).toContain("not something you have done")
+  })
+
+  test("a failure that is not about the network keeps the undiagnosed report", async () => {
+    const result = await run(["run", "hi"], {
+      RAFIKICODE_TEST_STARTUP_ERROR: "something nobody anticipated",
+    })
+    expect(result.exitCode).toBe(1)
+    expect(result.all).toContain("no diagnosis for")
+  })
+
+  test("a library that cannot be loaded is still a machine failure, not a network one", async () => {
+    // The network class is tested last on purpose: this message names a path
+    // and a host-shaped string and must not be re-read as a network problem.
+    const result = await run(["run", "hi"], { RAFIKICODE_TEST_STARTUP_ERROR: NOEXEC })
+    expect(result.exitCode).toBe(6)
+    expect(result.all).toContain("could not be loaded on this machine")
+  })
+
+  test("the classes and their exit codes, without a subprocess", () => {
+    expect(Startup.diagnose(new Error("getaddrinfo EAI_AGAIN gateway.rafikiai.io")).kind).toBe("network")
+    expect(Startup.diagnose(new Error("connect ECONNREFUSED 10.0.0.1:443")).exitCode).toBe(4)
+    expect(Startup.diagnose(new Error("plain trouble")).kind).toBe("unknown")
+    // Both ways out still work with no network.
+    expect(Startup.diagnose(new Error("getaddrinfo ENOTFOUND x")).ways).toEqual(["doctor", "run"])
+  })
+})

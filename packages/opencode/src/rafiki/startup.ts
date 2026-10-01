@@ -28,6 +28,7 @@ import { errorFormat, errorMessage } from "@/util/error"
 import { isRecord } from "@/util/record"
 import { UI } from "@/cli/ui"
 import * as Contract from "./contract"
+import * as Offline from "./offline"
 import * as ExecTmp from "./exec-tmp"
 
 export type Kind =
@@ -36,6 +37,7 @@ export type Kind =
   | "libc_mismatch"
   | "no_writable_directory"
   | "terminal"
+  | "network"
   | "unknown"
 
 export interface Diagnosis {
@@ -102,6 +104,15 @@ function library(text: string) {
 function quoted(text: string) {
   const match = text.match(/['"`]([^'"`]+)['"`]/)
   return match?.[1]
+}
+
+// The first errno-style code anywhere in the chain, for the network class.
+function codeOf(links: unknown[]) {
+  for (const link of links) {
+    const code = field(link, "code")
+    if (code) return code
+  }
+  return undefined
 }
 
 export function diagnose(
@@ -238,6 +249,27 @@ export function diagnose(
       step: `Give ${Brand.name} the task directly instead:${os.EOL}  ${Brand.name} run "your task"`,
       ways: ["doctor", "run"],
       exitCode: Contract.EXIT.terminal,
+    }
+  }
+
+  // A startup that died reaching for something over the network, which was
+  // reported as a failure with no diagnosis before. The wording and the four
+  // conditions come from rafiki/offline.ts, which the turn path uses for the
+  // same failures, so a user who is offline is told the same thing whether it
+  // stopped the start or stopped an answer. Tested last, so a machine or
+  // terminal failure that merely mentions a host is still diagnosed as itself.
+  const reach = Offline.classify({ code: codeOf(links), message: text })
+  if (reach) {
+    const report = Offline.describe(reach)
+    return {
+      kind: "network",
+      headline: report.headline,
+      cause: report.cause,
+      step: report.step,
+      // Both still work with no network: doctor says what is reachable, and
+      // the run command needs no render library.
+      ways: ["doctor", "run"],
+      exitCode: report.exitCode,
     }
   }
 
