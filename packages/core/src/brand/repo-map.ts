@@ -468,7 +468,7 @@ function recency(root: string, useGit: boolean, files: string[], stats: Map<stri
 
 export interface Result {
   text: string
-  // One line per listed file, for comparing two maps, and the paths of those files.
+  // One line per listed file, and the paths of those files.
   lines: string[]
   paths: string[]
   files: number
@@ -655,13 +655,4 @@ export function build(root: string, settings?: Settings): Result {
     level,
     parsed,
   }
-}
-
-// The share of lines that differ between two maps, 0 to 1.
-export function difference(before: readonly string[], after: readonly string[]): number {
-  if (before.length === 0 && after.length === 0) return 0
-  const a = new Set(before)
-  const b = new Set(after)
-  const changed = [...a].filter((line) => !b.has(line)).length + [...b].filter((line) => !a.has(line)).length
-  return changed / Math.max(a.size + b.size, 1)
 }

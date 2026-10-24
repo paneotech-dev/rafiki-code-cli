@@ -1662,7 +1662,6 @@ const layer = Layer.effect(
             const practice = RafikiVerify.Verify.enabled((yield* config.get()).verify) ? RafikiVerify.Verify.PRACTICE : undefined
             const map = RafikiRepoMap.forSession({
               sessionID,
-              turn: lastUser.id,
               directory: ctx.directory,
               worktree: ctx.worktree,
               settings: (yield* config.get()).repo_map,

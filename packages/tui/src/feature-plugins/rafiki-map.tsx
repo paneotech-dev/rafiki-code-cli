@@ -34,7 +34,7 @@ export function about(result: RepoMap.Result, on: boolean, folder: string) {
       ? "No TypeScript, JavaScript, PHP or Python files found here (dependency and build folders, and what .gitignore leaves out, are skipped)."
       : `${result.shown} of ${result.files} source files listed, about ${result.tokens.toLocaleString("en-US")} tokens (${result.level === "full" ? "full detail" : result.level === "names" ? "names only" : "coarse: folders first, the most used files"}).`,
     on
-      ? "State: on. A session sends it with its first request and keeps it while a turn runs; between turns it is rebuilt from the changed files and replaced only when the code moved a lot, so the prompt cache holds."
+      ? "State: on. A session takes it at its first request and sends the same text on every request, so the prompt cache holds; it is taken again after a compaction, and a new session sees the code as it is then."
       : "State: off.",
     "",
     'Turn it off with "repo_map": { "enabled": false } in rafikicode.json, or RAFIKICODE_REPO_MAP=0. "max_tokens" sets its largest size (default 5000).',

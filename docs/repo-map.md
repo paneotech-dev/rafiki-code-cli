@@ -23,7 +23,7 @@ The map takes 2,000 tokens for a small project and at most 5,000 for a large one
 
 ## When it is read
 
-The map is part of the stable start of every request, after the project memory, so it is cached with the rest of that text. It is built at the first request of a session and kept for every request of the same turn. When you send the next message, it is rebuilt from the files that changed since (the others are not read again), and the new map is used only when the code changed a lot: a file it lists was deleted or renamed, or more than a fifth of its lines differ. Small changes keep the previous map, and the cache with it. After the conversation is compacted, the map is built again.
+The map is part of the stable start of every request, after the project memory, so it is cached with the rest of that text. Like the project instructions and the memory, it is built at the first request of a session and every later request of the session sends the same text, even after the agent changed files. After the conversation is compacted, the map is built again; that rebuild reads only the files that changed since. A new session always starts with the code as it is.
 
 ## Commands and settings
 

@@ -254,15 +254,12 @@ describe("the map", () => {
     expect(RepoMap.build(dir).paths).toEqual(["b.py"])
   })
 
-  test("settings and the difference between two maps", () => {
+  test("settings", () => {
     expect(RepoMap.enabled(undefined, undefined)).toBe(true)
     expect(RepoMap.enabled({ enabled: false }, undefined)).toBe(false)
     expect(RepoMap.enabled({ enabled: false }, "on")).toBe(true)
     expect(RepoMap.enabled(undefined, "0")).toBe(false)
     expect(RepoMap.ceiling({ max_tokens: 100 })).toBe(500)
     expect(RepoMap.ceiling(undefined)).toBe(5000)
-    expect(RepoMap.difference(["a", "b"], ["a", "b"])).toBe(0)
-    expect(RepoMap.difference(["a", "b"], ["c", "d"])).toBe(1)
-    expect(RepoMap.difference(["a", "b", "c", "d"], ["a", "b", "c", "e"])).toBe(0.25)
   })
 })

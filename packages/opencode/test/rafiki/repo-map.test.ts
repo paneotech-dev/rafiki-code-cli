@@ -1,7 +1,6 @@
 // The repository map in sessions (src/rafiki/repo-map.ts): it goes in the
 // stable system text after the memory, stays the same on every request of a
-// turn, is replaced between turns only when the code moved a lot, and is
-// taken again after a compaction. End to end with `rafikicode run` against
+// session, and is taken again after a compaction. End to end with `rafikicode run` against
 // the mock gateway: both requests of a task send the same map, even after a
 // tool wrote a new file, and RAFIKICODE_REPO_MAP=0 leaves it out.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
@@ -41,8 +40,8 @@ describe("unit", () => {
   })
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 
-  const at = (sessionID: string, turn: string, extra: Partial<Parameters<typeof RafikiRepoMap.forSession>[0]> = {}) =>
-    RafikiRepoMap.forSession({ sessionID, turn, directory: dir, worktree: "/", settings: undefined, env: {}, ...extra })
+  const at = (sessionID: string, extra: Partial<Parameters<typeof RafikiRepoMap.forSession>[0]> = {}) =>
+    RafikiRepoMap.forSession({ sessionID, directory: dir, worktree: "/", settings: undefined, env: {}, ...extra })
 
   test("the map goes after the memory in the stable system text, before the date", () => {
     const parts = CachePrefix.order({ environment: ["env"], instructions: ["agents"], memory: "memory", map: "map" }, new Date(0))
@@ -50,35 +49,27 @@ describe("unit", () => {
     expect(CachePrefix.isVolatile(parts.at(-1))).toBe(true)
   })
 
-  test("the same text for every request of a turn, whatever changed during it", () => {
-    const first = at("ses_a", "msg_1")
+  test("the same text for every request of the session, whatever changed during it", () => {
+    const first = at("ses_a")
     expect(first).toContain("src/m0.ts: feature0()")
     write(dir, "src/m0.ts", "export function renamed0() {}")
     for (let i = 10; i < 30; i++) write(dir, `src/n${i}.ts`, `export function added${i}() {}`)
-    expect(at("ses_a", "msg_1")).toBe(first)
-  })
-
-  test("between turns: a small change keeps the old map, a large one or a deleted file replaces it", () => {
-    const first = at("ses_b", "msg_1")
-    write(dir, "src/m1.ts", "export function feature1() {}\nexport function extra() {}")
-    expect(at("ses_b", "msg_2")).toBe(first)
-    for (let i = 10; i < 30; i++) write(dir, `src/n${i}.ts`, `export function added${i}() {}`)
-    const third = at("ses_b", "msg_3")
-    expect(third).not.toBe(first)
-    expect(third).toContain("added10()")
     fs.rmSync(path.join(dir, "src/m5.ts"))
-    const fourth = at("ses_b", "msg_4")
-    expect(fourth).not.toContain("src/m5.ts")
+    expect(at("ses_a")).toBe(first)
+    // A new session sees the code as it is now.
+    const other = at("ses_b")
+    expect(other).toContain("renamed0()")
+    expect(other).not.toContain("src/m5.ts")
   })
 
   test("after a compaction the map is taken again; off when the config or the variable says so", () => {
-    const first = at("ses_c", "msg_1")
+    const first = at("ses_c")
     write(dir, "src/m2.ts", "export function feature2() {}\nexport function later() {}")
-    expect(at("ses_c", "msg_1")).toBe(first)
+    expect(at("ses_c")).toBe(first)
     RafikiRepoMap.refresh("ses_c")
-    expect(at("ses_c", "msg_1")).toContain("later()")
-    expect(at("ses_d", "msg_1", { settings: { enabled: false } })).toBe("")
-    expect(at("ses_e", "msg_1", { env: { [Brand.env.repoMap]: "0" } })).toBe("")
+    expect(at("ses_c")).toContain("later()")
+    expect(at("ses_d", { settings: { enabled: false } })).toBe("")
+    expect(at("ses_e", { env: { [Brand.env.repoMap]: "0" } })).toBe("")
   })
 })
 
