@@ -28,6 +28,7 @@ import { SessionCompactionEvent } from "@opencode-ai/schema/session-compaction-e
 import * as RafikiMemory from "@/rafiki/memory"
 import * as CachePrefix from "@/rafiki/cache-prefix"
 import * as RafikiRouting from "@/rafiki/routing"
+import * as RafikiRepoMap from "@/rafiki/repo-map"
 
 export const Event = SessionCompactionEvent
 
@@ -560,6 +561,8 @@ const layer = Layer.effect(
         // recorded before the compaction.
         RafikiMemory.refresh(input.sessionID)
         CachePrefix.refresh(input.sessionID)
+        // The prefix is rebuilt anyway: the repository map is taken again too.
+        RafikiRepoMap.refresh(input.sessionID)
         yield* events.publish(Event.Compacted, { sessionID: input.sessionID })
       }
       return result

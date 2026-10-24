@@ -191,6 +191,19 @@ export const Info = Schema.Struct({
   ).annotate({
     description: "Project memory: short notes on the project, its decisions and progress, carried from one session to the next",
   }),
+  repo_map: Schema.optional(
+    Schema.Struct({
+      enabled: Schema.optional(Schema.Boolean).annotate({
+        description:
+          "Send an outline of the repository's source files (classes, functions, exports, routes) with each session (default: true; RAFIKICODE_REPO_MAP overrides it)",
+      }),
+      max_tokens: Schema.optional(PositiveInt).annotate({
+        description: "Largest size of the outline in tokens, from 500 to 20000 (default: 5000; a small repository uses less)",
+      }),
+    }),
+  ).annotate({
+    description: "Repository map: the files and names of the codebase, most referenced first, so the agent knows where code lives",
+  }),
   verify: Schema.optional(
     Schema.Struct({
       enabled: Schema.optional(Schema.Boolean).annotate({

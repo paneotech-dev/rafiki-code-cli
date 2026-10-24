@@ -17,6 +17,7 @@ import { SessionCompaction } from "./compaction"
 import { SystemPrompt } from "./system"
 import * as CachePrefix from "@/rafiki/cache-prefix"
 import * as RafikiMemory from "@/rafiki/memory"
+import * as RafikiRepoMap from "@/rafiki/repo-map"
 import { Instruction } from "./instruction"
 import { Plugin } from "../plugin"
 import { MAX_STEPS_PROMPT } from "@opencode-ai/core/session/runner/max-steps"
@@ -1659,7 +1660,14 @@ const layer = Layer.effect(
                   settings: (yield* config.get()).memory,
                 })
             const practice = RafikiVerify.Verify.enabled((yield* config.get()).verify) ? RafikiVerify.Verify.PRACTICE : undefined
-            const system = CachePrefix.order({ environment: env, instructions, mcp: mcpInstructions, skills, memory, practice })
+            const map = RafikiRepoMap.forSession({
+              sessionID,
+              turn: lastUser.id,
+              directory: ctx.directory,
+              worktree: ctx.worktree,
+              settings: (yield* config.get()).repo_map,
+            })
+            const system = CachePrefix.order({ environment: env, instructions, mcp: mcpInstructions, skills, memory, practice, map })
             const format = lastUser.format ?? { type: "text" as const }
             if (format.type === "json_schema") system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
             const result = yield* handle.process({

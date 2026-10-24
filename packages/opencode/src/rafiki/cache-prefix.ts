@@ -5,7 +5,8 @@
 // The stable part, in order: the system prompt, the working practice of the
 // verify step (rafiki/verify.ts) when it is on, the project instructions, the
 // MCP instructions and the skills list, the repository context (model,
-// working directory, platform, project references), then the project memory. The tool definitions
+// working directory, platform, project references), then the project memory, then the repository map
+// (rafiki/repo-map.ts), which may change between two turns. The tool definitions
 // travel in their own field, sorted by name, and are the same on every
 // request of a task. Nothing in the stable part changes by itself: the one
 // line that does (today's date) goes into a system message of its own, after
@@ -24,6 +25,9 @@ export interface SystemParts {
   // The project memory (rafiki/memory.ts), read once per session. Last of the stable parts: it changes from one
   // session to the next, so what comes before it is still reused across sessions of the same project.
   memory?: string
+  // The repository map (rafiki/repo-map.ts): the same on every request of a turn, and only replaced between turns
+  // when the code moved a lot, so it goes after the memory.
+  map?: string
   // The working practice of the verify step (rafiki/verify.ts): fixed text, so it goes first.
   practice?: string
 }
@@ -38,6 +42,7 @@ export function order(parts: SystemParts, now: Date = new Date()): string[] {
     ...(parts.skills ? [parts.skills] : []),
     ...parts.environment,
     ...(parts.memory ? [parts.memory] : []),
+    ...(parts.map ? [parts.map] : []),
     volatile(now),
   ]
 }
