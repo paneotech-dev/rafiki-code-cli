@@ -396,12 +396,13 @@ const layer = Layer.effect(
             return yield* Effect.fail(new Error("Failed to get tools"))
           }
           // The project map's server (rafiki/project-map.ts): only its code graph tools.
-          const listed = mcp.type === "local" && ProjectMap.isOurs(mcp) ? ProjectMap.filterTools(all) : all
+          const ours = mcp.type === "local" && ProjectMap.isOurs(mcp)
+          const listed = ours ? ProjectMap.filterTools(all) : all
           return {
             mcpClient,
             status,
             defs: listed,
-            instructions: mcpClient.getInstructions()?.trim(),
+            instructions: ours ? ProjectMap.INSTRUCTIONS : mcpClient.getInstructions()?.trim(),
           } satisfies CreateResult
         }).pipe(
           Effect.catchCause((cause) =>
@@ -552,6 +553,8 @@ const layer = Layer.effect(
           if (result.mcpClient) {
             s.clients[ProjectMap.NAME] = result.mcpClient
             s.defs[ProjectMap.NAME] = result.defs!
+            // Our own line in place of graphify's instructions (core/brand/project-map.ts).
+            if (result.instructions) s.instructions[ProjectMap.NAME] = result.instructions
             watch(s, ProjectMap.NAME, result.mcpClient, bridge, map.entry.timeout)
           }
           yield* Effect.logInfo("project map", {

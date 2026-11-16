@@ -187,6 +187,12 @@ const DESCRIPTIONS: Record<(typeof TOOLS)[number], string> = {
   get_node: "Project map: details of one function, class or file by name (file, line, links).",
   shortest_path: "Project map: how one name reaches another through calls and imports, hop by hop with file:line.",
 }
+// The one line the system prompt gets while the map is connected (as this
+// server's MCP instructions, so /map off removes it). Measured 15 Nov 2026:
+// with the tool descriptions alone the agent never called the map, because
+// the prompt says to search with grep and glob first.
+export const INSTRUCTIONS =
+  "This project has a project map (code graph). To find where a function, class or file is defined, what calls it or what it calls, call graphify_query_graph or graphify_get_neighbors first, then read the files it names; use grep and glob for text that is not a name."
 // query_graph options kept; the rest stay at graphify's defaults.
 const QUERY_OPTIONS = ["question", "mode", "depth", "token_budget"]
 

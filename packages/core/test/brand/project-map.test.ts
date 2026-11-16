@@ -308,3 +308,12 @@ console.log("[graphify extract] wrote " + out + "/graphify-out/graph.json: 9 nod
     expect(ProjectMap.excludeOutput(project)).toBe(false)
   })
 })
+
+describe("prompt line", () => {
+  test("names only tools the agent is given, under their session names", () => {
+    const named = ProjectMap.INSTRUCTIONS.match(/graphify_[a-z_]+/g) ?? []
+    expect(named.length).toBeGreaterThan(0)
+    for (const name of named) expect(ProjectMap.TOOLS.map((tool) => `${ProjectMap.NAME}_${tool}`)).toContain(name)
+    expect(ProjectMap.INSTRUCTIONS.length).toBeLessThan(400)
+  })
+})
