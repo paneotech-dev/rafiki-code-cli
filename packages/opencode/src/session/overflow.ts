@@ -10,8 +10,9 @@ const COMPACTION_BUFFER = 20_000
 
 // The context size in tokens at which a session is compacted: the window less
 // the output a request may ask for (or the input limit less a reserve), and no
-// later than the compaction point of rafiki/context-size.ts (150000 tokens on
-// the Rafiki tiers, compaction.threshold, RAFIKICODE_COMPACT_AT).
+// later than the compaction point of rafiki/context-size.ts (100000 tokens on
+// rafiki-fast and rafiki-pro, 80000 on rafiki-max, compaction.threshold,
+// RAFIKICODE_COMPACT_AT).
 export function usable(input: { cfg: ConfigV1.Info; model: Provider.Model; outputTokenMax?: number }) {
   const context = input.model.limit.context
   if (context === 0) return 0
@@ -22,7 +23,11 @@ export function usable(input: { cfg: ConfigV1.Info; model: Provider.Model; outpu
   const window = input.model.limit.input
     ? Math.max(0, input.model.limit.input - reserved)
     : Math.max(0, context - ProviderTransform.maxOutputTokens(input.model, input.outputTokenMax))
-  const point = RafikiContext.compactAt({ compaction: input.cfg.compaction, providerID: input.model.providerID })
+  const point = RafikiContext.compactAt({
+    compaction: input.cfg.compaction,
+    providerID: input.model.providerID,
+    modelID: input.model.id,
+  })
   return point === undefined ? window : Math.min(window, point)
 }
 

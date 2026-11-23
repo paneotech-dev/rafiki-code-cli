@@ -191,7 +191,7 @@ export interface Interface {
     tokens: SessionV1.Assistant["tokens"]
     model: Provider.Model
   }) => Effect.Effect<boolean>
-  readonly prune: (input: { sessionID: SessionID }) => Effect.Effect<void>
+  readonly prune: (input: { sessionID: SessionID; inTurn?: boolean }) => Effect.Effect<void>
   readonly process: (input: {
     parentID: MessageID
     messages: SessionV1.WithParts[]
@@ -297,7 +297,7 @@ const layer = Layer.effect(
     // has the rule): the latest turn and the newest PRUNE_PROTECT tokens of
     // output stay in full, errors and edits are never replaced, and nothing
     // happens until more than PRUNE_MINIMUM tokens can be freed.
-    const prune = Effect.fn("SessionCompaction.prune")(function* (input: { sessionID: SessionID }) {
+    const prune = Effect.fn("SessionCompaction.prune")(function* (input: { sessionID: SessionID; inTurn?: boolean }) {
       const cfg = yield* config.get()
       const msgs = yield* session
         .messages({ sessionID: input.sessionID })
@@ -305,14 +305,16 @@ const layer = Layer.effect(
       if (!msgs) return
       const lastUser = msgs.findLast((msg) => msg.info.role === "user")
       const providerID = lastUser?.info.role === "user" ? lastUser.info.model?.providerID : undefined
+      const modelID = lastUser?.info.role === "user" ? lastUser.info.model?.modelID : undefined
       if (!RafikiPrune.enabled({ configured: cfg.compaction?.prune, providerID })) return
-      yield* Effect.logInfo("pruning")
+      yield* Effect.logInfo("pruning", { inTurn: input.inTurn === true })
 
-      const point = RafikiContext.compactAt({ compaction: cfg.compaction, providerID })
+      const point = RafikiContext.compactAt({ compaction: cfg.compaction, providerID, modelID })
       const found = RafikiPrune.select(msgs, {
         protect: PRUNE_PROTECT,
         minimum: PRUNE_MINIMUM,
         from: point ? Math.floor(point * RafikiPrune.FROM_SHARE) : 0,
+        inTurn: input.inTurn,
       })
       yield* Effect.logInfo("found", { pruned: found.pruned, total: found.total })
       if (found.parts.length === 0) return

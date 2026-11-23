@@ -128,7 +128,23 @@ export async function signInHere(client?: DeviceFlow.Client): Promise<{ ok: true
 }
 
 // What rafikicode login and the sign-in in place show while waiting.
-function showCode(code: { user_code: string; verification_uri: string; verification_uri_complete?: string; expires_in: number }, label: string) {
+// The Console's notice that this release is older than the platform's minimum (Contract.ClientUpdate).
+function updateLine(value: unknown) {
+  const notice = Contract.updateNotice(value)
+  if (notice) UI.println(`${UI.Style.TEXT_WARNING}${notice}${UI.Style.TEXT_NORMAL}`)
+}
+
+function showCode(
+  code: {
+    user_code: string
+    verification_uri: string
+    verification_uri_complete?: string
+    expires_in: number
+    client_update?: unknown
+  },
+  label: string,
+) {
+  updateLine(code.client_update)
   UI.empty()
   UI.println(`Open ${UI.Style.TEXT_HIGHLIGHT_BOLD}${code.verification_uri}${UI.Style.TEXT_NORMAL} in a browser and enter this code:`)
   UI.empty()
@@ -388,6 +404,7 @@ export const WhoamiCommand = effectCmd({
         }),
       )
       if (remote) {
+        updateLine(remote.client_update)
         UI.println(`Account: ${describeOwner(remote.owner)}`)
         if (remote.key) {
           UI.println(

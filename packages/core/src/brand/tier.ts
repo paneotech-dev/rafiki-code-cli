@@ -42,9 +42,25 @@ export function confirmTitle(model: string = CONFIRM) {
   return `Switch to ${label(model)}?`
 }
 
+// What a tier really cost on the gateway, in USD: per request and per hour
+// of work. Rafiki AI Max on Claude Opus 5.5, 23 November 2026 (log review):
+// 0.08 USD per request on average, 6 to 14 USD for a session of about an hour.
+export const OBSERVED: Record<string, { request: number; hour: [number, number] }> = {
+  "rafiki-max": { request: 0.08, hour: [6, 14] },
+}
+
 export function confirmMessage(model: string = CONFIRM) {
   const rate = CREDITS[model] ?? 1
-  return `${label(model)} uses ${rate}x credits: each request costs ${rate} times what the same request costs on ${label("rafiki-fast")}. This session stays on ${label(model)} until you pick another tier.`
+  const seen = OBSERVED[model]
+  return [
+    `${label(model)} uses ${rate}x credits: each request costs ${rate} times what the same request costs on ${label("rafiki-fast")}.`,
+    ...(seen
+      ? [
+          `In practice that is about ${seen.request.toFixed(2)} USD per request and ${seen.hour[0]} to ${seen.hour[1]} USD for an hour of work; subagents run on ${label("rafiki-pro")}. To stop a session at a set amount, start ${Brand.name} with ${Brand.env.spendCap}=10 (USD).`,
+        ]
+      : []),
+    `This session stays on ${label(model)} until you pick another tier.`,
+  ].join(" ")
 }
 
 // LiteLLM spells "every model" as an empty list or one of these markers.

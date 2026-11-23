@@ -79,6 +79,18 @@ const cacheMarkerModels: readonly string[] = ["rafiki-max"]
 // rafiki-fast (rafiki/routing.ts, purpose "look"). A tier without images and
 // with no tier here to look for it gets the page described in numbers.
 const imageModels: readonly string[] = ["rafiki-fast", "rafiki-max"]
+// Tiers served by DeepSeek (deepseek-flash behind rafiki-fast, DeepSeek V4 Pro
+// behind rafiki-pro). In thinking mode DeepSeek refuses a request with HTTP
+// 400 ("The reasoning_content in the thinking mode must be passed back to the
+// API") when an assistant message of the open tool call chain carries no
+// reasoning_content. The upstream padding keyed on a model id containing
+// "deepseek", which the gateway aliases never match: from 8 to 22 November
+// 2026 the gateway logged 328 such refusals, each answered by its fallback
+// (GLM) instead, and the session stayed on GLM. Every assistant message sent
+// to these tiers now carries reasoning_content, empty when there was none
+// (an empty string is accepted, measured on the gateway 2026-11-23).
+// RAFIKICODE_REASONING_PASSBACK (all, off, or tier names) overrides the list.
+const reasoningPassbackModels: readonly string[] = ["rafiki-fast", "rafiki-pro"]
 
 // What each tier can take, from the documentation of the model behind it on
 // the gateway (/opt/rafiki/litellm-config.yaml on staging, read 2026-10-04).
@@ -119,7 +131,36 @@ const tierLimits: Record<(typeof models)[number], { context: number; output: num
 // compaction check (packages/opencode/src/session/overflow.ts) takes the lower
 // of this point and the window less the output a request may ask for.
 // compaction.threshold in the config and RAFIKICODE_COMPACT_AT move it.
-const compactAt = 150_000
+//
+// Since 2026-11-23 the point is per tier: 100000 on fast and pro, 80000 on
+// max (was 150000 everywhere). The log review of 23 November found 65 % of
+// requests above 60000 tokens and a mean of 79700, most of a session spent
+// between 60000 and 150000; on max every token resent costs a cache read or
+// write at Claude prices. compactAt is the point of a Rafiki model that is not
+// in the table.
+const compactAt = 100_000
+const compactAtByTier: Record<(typeof models)[number], number> = {
+  "rafiki-fast": 100_000,
+  "rafiki-pro": 100_000,
+  "rafiki-max": 80_000,
+}
+// Subagents of a session on rafiki-max (the task tool). On the 23 November
+// Max day, 10 Opus sessions ran in the same quarter hour at 6 to 14 USD each,
+// most of them subagents that inherited the parent's tier. A subagent of a
+// Max session runs on maxSubagentTier unless its agent names a model of its
+// own, and at most maxParallelSubagents of them run at once.
+// RAFIKICODE_MAX_SUBAGENT_TIER (fast, pro or max) and
+// RAFIKICODE_MAX_PARALLEL_SUBAGENTS (a number, 0 for no limit) override them.
+const maxSubagentTier = "rafiki-pro"
+const maxParallelSubagents = 3
+// The time to live of the cache marker at the end of the stable system text on
+// rafiki-max (Anthropic: "5m" or "1h"). A 1 hour entry costs 2x input to write
+// instead of 1.25x, and is read at 0.1x for an hour instead of five minutes,
+// so a pause of more than five minutes no longer writes the whole prefix
+// again. Cache writes were 40 % of the Opus spend on 23 November. The rolling
+// markers on the last messages keep 5 minutes. RAFIKICODE_MAX_CACHE_TTL (5m,
+// 1h) overrides it.
+const maxCacheTTL = "1h"
 // A single request above this many tokens shows one line suggesting /compact
 // or a new session (compaction.warn_at, RAFIKICODE_WARN_AT).
 const warnAt = 200_000
@@ -381,9 +422,26 @@ export const Brand = {
     // config. Unset, Rafiki tiers prune and other providers do not.
     prune: "RAFIKICODE_PRUNE",
     // Context size in tokens at which a session is compacted (compaction.threshold
-    // in the config, which it wins over). Unset, 150000 on the Rafiki tiers.
+    // in the config, which it wins over). Unset, 100000 on rafiki-fast and
+    // rafiki-pro and 80000 on rafiki-max.
     // 0 or off compacts only near the end of the window.
     compactAt: "RAFIKICODE_COMPACT_AT",
+    // Which tiers get reasoning_content on every assistant message: all, off,
+    // or tier names separated by commas (default rafiki-fast,rafiki-pro).
+    reasoningPassback: "RAFIKICODE_REASONING_PASSBACK",
+    // 0, off or false lets the gateway answer a request it refused with 400 on
+    // its fallback model, as before 0.1.17-rc.3 (rafiki/fallback-guard.ts).
+    fallbackGuard: "RAFIKICODE_FALLBACK_GUARD",
+    // The tier of a subagent of a Max session: fast, pro or max.
+    maxSubagentTier: "RAFIKICODE_MAX_SUBAGENT_TIER",
+    // How many subagents of a Max session run at once (0: no limit).
+    maxParallelSubagents: "RAFIKICODE_MAX_PARALLEL_SUBAGENTS",
+    // Time to live of the stable cache marker on rafiki-max: 5m or 1h.
+    maxCacheTTL: "RAFIKICODE_MAX_CACHE_TTL",
+    // A spend cap per session in USD, by the gateway's own count of each
+    // request (session.spend_cap in the config): the session stops before the
+    // next request once it has spent this much, subagents included.
+    spendCap: "RAFIKICODE_SPEND_CAP",
     // Size in tokens of a single request above which one line suggests /compact
     // or a new session (compaction.warn_at, which it wins over; default 200000;
     // 0 or off turns the line off).
@@ -562,7 +620,17 @@ export const Brand = {
   models,
   // Context size in tokens at which a Rafiki session is compacted, and the
   // request size above which one line suggests /compact (see compactAt above).
-  context: { compactAt, warnAt, inputCap: gatewayInputCap },
+  context: {
+    compactAt,
+    warnAt,
+    inputCap: gatewayInputCap,
+    // The compaction point of one Rafiki model: its tier's, else compactAt.
+    compactAtFor(model: string | undefined) {
+      return model && (models as readonly string[]).includes(model) ? compactAtByTier[model as (typeof models)[number]] : compactAt
+    },
+  },
+  // Subagents of a Max session (see maxSubagentTier above).
+  subagents: { maxTier: maxSubagentTier, maxParallel: maxParallelSubagents },
   // Lowest index is the least preferred; the default picker takes the last entry first.
   priority: [...models].reverse(),
   defaultModel: `${providerID}/${models[0]}`,
@@ -765,6 +833,26 @@ export const Brand = {
     cacheMarkers: cacheMarkerModels,
     // The tiers that take images (see imageModels).
     images: imageModels,
+    // The tiers served by DeepSeek, which need reasoning_content on every
+    // assistant message (see reasoningPassbackModels).
+    reasoningPassback: reasoningPassbackModels,
+    // True when requests for this gateway model carry reasoning_content on
+    // every assistant message: the list above, or RAFIKICODE_REASONING_PASSBACK.
+    passesReasoning(model: string, env: Record<string, string | undefined> = process.env) {
+      const raw = env[Brand.env.reasoningPassback]?.trim().toLowerCase()
+      if (!raw) return reasoningPassbackModels.includes(model)
+      if (raw === "all") return true
+      if (["off", "0", "none", "false"].includes(raw)) return false
+      return raw.split(",").map((item) => item.trim()).includes(model)
+    },
+    // The time to live of the stable cache marker of a tier: rafiki-max gets
+    // maxCacheTTL (see above), every other tier the provider's default.
+    cacheTTL(model: string, env: Record<string, string | undefined> = process.env): "5m" | "1h" | undefined {
+      if (model !== "rafiki-max") return undefined
+      const raw = env[Brand.env.maxCacheTTL]?.trim().toLowerCase()
+      if (raw === "5m" || raw === "1h") return raw
+      return maxCacheTTL
+    },
     // True when a model may be offered in a model list. Models of other
     // providers are not this switch's business.
     listed(provider: string, model: string) {

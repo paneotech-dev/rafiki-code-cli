@@ -2,8 +2,8 @@
 // request is large enough to say so.
 //
 // compaction point  a session is compacted once its context reaches this many
-//                   tokens (Brand.context.compactAt, 150000, on the Rafiki
-//                   tiers), well before the model's window, because every turn
+//                   tokens (Brand.context.compactAtFor: 100000 on rafiki-fast
+//                   and rafiki-pro, 80000 on rafiki-max), well before the model's window, because every turn
 //                   resends the whole conversation. RAFIKICODE_COMPACT_AT wins
 //                   over compaction.threshold in the config; 0 or off leaves
 //                   only the window (the window less the output reserve).
@@ -28,11 +28,11 @@ export function envTokens(name: string, env: Env = process.env): number | undefi
 }
 
 // The compaction point in tokens, or undefined when only the window counts.
-export function compactAt(input: { compaction: Compaction; providerID: string | undefined; env?: Env }) {
+export function compactAt(input: { compaction: Compaction; providerID: string | undefined; modelID?: string; env?: Env }) {
   const value =
     envTokens(Brand.env.compactAt, input.env) ??
     input.compaction?.threshold ??
-    (input.providerID === Brand.provider.id ? Brand.context.compactAt : undefined)
+    (input.providerID === Brand.provider.id ? Brand.context.compactAtFor(input.modelID) : undefined)
   return value ? value : undefined
 }
 

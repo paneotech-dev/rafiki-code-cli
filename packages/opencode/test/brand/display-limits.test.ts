@@ -1,5 +1,5 @@
 // The tiers' windows are the real 1M (what "% used" is measured against), and
-// since 2026-10-13 a session is compacted at 150000 tokens of context on every
+// since 2026-10-13 a session is compacted at a fixed point of context on every
 // tier (owner's decision), unless compaction.threshold or RAFIKICODE_COMPACT_AT
 // moves the point. Since 2026-10-24 the gateway refuses a request over 200000
 // input tokens, which is registered as each tier's input limit: no setting
@@ -34,11 +34,12 @@ describe("the tiers' windows and the compaction point", () => {
     for (const id of Brand.models) expect(registered(id).limit.context).toBe(1_000_000)
   })
 
-  test("a session is compacted at 150000 tokens on every tier", () => {
+  test("a session is compacted at 100000 tokens on fast and pro and 80000 on max", () => {
     delete process.env[Brand.env.maxOutputTokens]
     delete process.env[Brand.env.compactAt]
-    expect(Brand.context.compactAt).toBe(150_000)
-    for (const id of Brand.models) expect(usable({ cfg, model: registered(id) })).toBe(150_000)
+    expect(Brand.context.compactAt).toBe(100_000)
+    const expected: Record<string, number> = { "rafiki-fast": 100_000, "rafiki-pro": 100_000, "rafiki-max": 80_000 }
+    for (const id of Brand.models) expect(usable({ cfg, model: registered(id) })).toBe(expected[id]!)
   })
 
   test("the input limit is the gateway's 200000 token cap; the window stays 1M for the display", () => {

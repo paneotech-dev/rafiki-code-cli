@@ -5,6 +5,9 @@
 import { Brand } from "@opencode-ai/core/brand/brand"
 import * as Contract from "./contract"
 
+// rafiki/spend.ts: a session over its spend cap stops like an empty budget.
+const SPEND_CAP = "session_spend_cap"
+
 export interface GatewayFailure {
   code: string
   message: string
@@ -94,6 +97,27 @@ export function signInStep() {
   return `Run ${Brand.name} login, or set ${Brand.env.apiKey} for servers and CI.`
 }
 
+// The gateway's answer for a key past its expiry date (LiteLLM: "Authentication
+// Error - Expired Key"). Code session keys live 30 days; on 23 November 2026
+// one key was still used 13 days after it expired and got 14 refusals in a row
+// with no hint of what to do.
+const EXPIRED = /expired key|key (?:has )?expired/i
+
+// The sign-in prompt for an expired key: when it expired, and the one command
+// that fixes it. A server key from the environment is replaced on the key page.
+export function expiredMessage(now: number = Date.now()) {
+  if (process.env[Brand.env.apiKey])
+    return `The key in ${Brand.env.apiKey} has expired. Create a new key at ${keysPage()} and set ${Brand.env.apiKey} to it.`
+  let expires: string | undefined
+  try {
+    expires = Brand.credential()?.expires_at
+  } catch {
+    expires = undefined
+  }
+  const date = expires && !Number.isNaN(Date.parse(expires)) && Date.parse(expires) <= now ? expires.slice(0, 10) : undefined
+  return `Your ${Brand.product} sign-in ${date ? `expired on ${date}` : "has expired"}. Run ${Brand.name} login to sign in again in your browser; your sessions and settings stay as they are.`
+}
+
 // Undefined means "not a condition the contract names": upstream handling applies.
 export function classify(input: GatewayErrorInput): GatewayFailure | undefined {
   const status = input.statusCode
@@ -113,6 +137,14 @@ export function classify(input: GatewayErrorInput): GatewayFailure | undefined {
       code: Contract.ERROR.keyBudgetExhausted,
       message: withConsole(Contract.MESSAGE[Contract.ERROR.keyBudgetExhausted]!),
       exitCode: Contract.EXIT.wallet,
+      isRetryable: false,
+    }
+  }
+  if (status === 401 && EXPIRED.test(`${body.message ?? ""} ${input.message ?? ""} ${input.responseBody ?? ""}`)) {
+    return {
+      code: Contract.ERROR.keyRevoked,
+      message: expiredMessage(),
+      exitCode: Contract.EXIT.usage,
       isRetryable: false,
     }
   }
@@ -179,7 +211,7 @@ export function exitCodeFor(error: unknown): number | undefined {
   const metadata = data["metadata"] as Record<string, unknown> | undefined
   const code = metadata?.["rafiki_code"]
   if (typeof code === "string") {
-    if (code === Contract.ERROR.keyBudgetExhausted) return Contract.EXIT.wallet
+    if (code === Contract.ERROR.keyBudgetExhausted || code === SPEND_CAP) return Contract.EXIT.wallet
     if (code === Contract.ERROR.keyRevoked || code === Contract.ERROR.tierNotAllowed) return Contract.EXIT.usage
     return Contract.EXIT.network
   }

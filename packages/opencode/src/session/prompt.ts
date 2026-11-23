@@ -52,6 +52,7 @@ import { SessionRunState } from "./run-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Database } from "@opencode-ai/core/database/database"
+import * as RafikiSpend from "@/rafiki/spend"
 import { ModelV2 } from "@opencode-ai/core/model"
 import { ProviderV2 } from "@opencode-ai/core/provider"
 import { eq } from "drizzle-orm"
@@ -1276,12 +1277,23 @@ const layer = Layer.effect(
         while (true) {
           yield* status.set(sessionID, { type: "busy" })
           yield* Effect.logInfo("loop", { "session.id": sessionID, step })
+          // Inside a long turn, old tool output of the turn's own earlier
+          // steps is pruned as well (rafiki/prune.ts, inTurn): the last
+          // answers stay whole, and nothing happens below two thirds of the
+          // compaction point or for less than PRUNE_MINIMUM tokens.
+          if (step > 0) yield* compaction.prune({ sessionID, inTurn: true }).pipe(Effect.ignore)
 
           let msgs = yield* MessageV2.filterCompactedEffect(sessionID).pipe(
             Effect.provideService(Database.Service, database),
           )
 
           const { user: lastUser, assistant: lastAssistant, finished: lastFinished, tasks } = MessageV2.latest(msgs)
+          // A resumed session's recorded cost counts against its spend cap (rafiki/spend.ts).
+          if (!RafikiSpend.seeded(sessionID))
+            RafikiSpend.seed(
+              sessionID,
+              msgs.reduce((sum, item) => sum + (item.info.role === "assistant" ? (item.info.cost ?? 0) : 0), 0),
+            )
 
           if (!lastUser) throw new Error("No user message found in stream. This should never happen.")
           RafikiSteer.settle(sessionID, lastUser.id)

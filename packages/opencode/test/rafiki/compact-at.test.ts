@@ -1,7 +1,7 @@
 // The compaction point and the large request line (src/rafiki/context-size.ts).
 //
 // Against the mock gateway with rafikicode run:
-//   - a session whose next request would pass 150,000 tokens is compacted
+//   - a session whose next request would pass 100,000 tokens (on fast) is compacted
 //     before that request is sent, and the request sent after the compaction
 //     is much smaller than the one it replaces;
 //   - with the point turned off, a request over compaction.warn_at
@@ -24,8 +24,12 @@ const text = (prefix: string, tokens: number) =>
 describe("the rules", () => {
   afterEach(() => Context.reset())
 
-  test("defaults: 150,000 tokens on the Rafiki tiers, none elsewhere; the line at 200,000", () => {
-    expect(Context.compactAt({ compaction: undefined, providerID: Brand.provider.id, env: {} })).toBe(150_000)
+  test("defaults: 100,000 tokens on fast and pro, 80,000 on max, none elsewhere; the line at 200,000", () => {
+    expect(Context.compactAt({ compaction: undefined, providerID: Brand.provider.id, env: {} })).toBe(100_000)
+    expect(Context.compactAt({ compaction: undefined, providerID: Brand.provider.id, modelID: "rafiki-fast", env: {} })).toBe(100_000)
+    expect(Context.compactAt({ compaction: undefined, providerID: Brand.provider.id, modelID: "rafiki-pro", env: {} })).toBe(100_000)
+    expect(Context.compactAt({ compaction: undefined, providerID: Brand.provider.id, modelID: "rafiki-max", env: {} })).toBe(80_000)
+    expect(Context.compactAt({ compaction: { threshold: 120_000 }, providerID: Brand.provider.id, modelID: "rafiki-max", env: {} })).toBe(120_000)
     expect(Context.compactAt({ compaction: undefined, providerID: "other", env: {} })).toBeUndefined()
     expect(Context.warnAt({ compaction: undefined, env: {} })).toBe(200_000)
   })
@@ -36,7 +40,7 @@ describe("the rules", () => {
     expect(Context.compactAt({ compaction: { threshold: 90_000 }, providerID: "other", env: env(Brand.env.compactAt, "60000") })).toBe(60_000)
     expect(Context.compactAt({ compaction: undefined, providerID: Brand.provider.id, env: env(Brand.env.compactAt, "off") })).toBeUndefined()
     expect(Context.compactAt({ compaction: undefined, providerID: Brand.provider.id, env: env(Brand.env.compactAt, "0") })).toBeUndefined()
-    expect(Context.compactAt({ compaction: undefined, providerID: Brand.provider.id, env: env(Brand.env.compactAt, "lots") })).toBe(150_000)
+    expect(Context.compactAt({ compaction: undefined, providerID: Brand.provider.id, env: env(Brand.env.compactAt, "lots") })).toBe(100_000)
     expect(Context.warnAt({ compaction: { warn_at: 300_000 }, env: {} })).toBe(300_000)
     expect(Context.warnAt({ compaction: { warn_at: 300_000 }, env: env(Brand.env.warnAt, "250,000") })).toBe(250_000)
     expect(Context.warnAt({ compaction: { warn_at: 0 }, env: {} })).toBeUndefined()
@@ -135,30 +139,30 @@ const task = (gateway: Gateway) =>
 
 describe("against the mock gateway", () => {
   test(
-    "a session growing past 150,000 tokens compacts before sending, and the next request is much smaller",
+    "a session growing past 100,000 tokens on fast compacts before sending, and the next request is much smaller",
     async () => {
       const side = await setup()
-      const first = await run(side, "Keep the log below for later, then answer ok.", text("line", 100_000))
+      const first = await run(side, "Keep the log below for later, then answer ok.", text("line", 70_000))
       expect(first.exitCode, first.all).toBe(0)
       const size = task(side.gateway).at(-1)!.tokens as number
-      expect(size).toBeGreaterThan(100_000)
-      expect(size).toBeLessThan(150_000)
+      expect(size).toBeGreaterThan(70_000)
+      expect(size).toBeLessThan(100_000)
       expect(compactions(side.gateway)).toEqual([])
 
-      // About 60,000 more tokens: the next request would be over 150,000.
-      const added = text("item", 60_000)
+      // About 40,000 more tokens: the next request would be over 100,000.
+      const added = text("item", 40_000)
       const second = await run(side, "Keep this second log too, then answer ok.", added)
       expect(second.exitCode, second.all).toBe(0)
       expect(second.all).toContain("Mock gateway reply")
       expect(compactions(side.gateway).length).toBe(1)
 
-      // No task request carried the whole conversation of about 160,000 tokens.
-      for (const entry of task(side.gateway)) expect(entry.tokens).toBeLessThan(150_000)
+      // No task request carried the whole conversation of about 110,000 tokens.
+      for (const entry of task(side.gateway)) expect(entry.tokens).toBeLessThan(100_000)
       const sent = task(side.gateway).at(-1)!
       expect(sent.status).toBe(200)
       // The request after the compaction carries the summary, not the logs.
-      // It would have been size + 60,000 tokens.
-      expect(sent.tokens).toBeLessThan((size + 60_000) / 2)
+      // It would have been size + 40,000 tokens.
+      expect(sent.tokens).toBeLessThan((size + 40_000) / 2)
       const body = (side.gateway.bodies as Body[]).filter((item) => Array.isArray(item.json.tools) && item.json.tools.length > 0).at(-1)!
       expect(body.raw.toString()).not.toContain("line00000")
       // The new message went into the summary request, not lost.

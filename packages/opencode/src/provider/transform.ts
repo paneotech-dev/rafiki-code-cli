@@ -302,8 +302,11 @@ function normalizeMessages(
     return result
   }
 
-  // Deepseek requires all assistant messages to have reasoning on them
-  if (model.api.id.toLowerCase().includes("deepseek")) {
+  // Deepseek requires all assistant messages to have reasoning on them. The
+  // gateway's DeepSeek tiers (rafiki-fast, rafiki-pro) are named by alias, so
+  // the model id never says "deepseek": they are named by the brand layer.
+  const passback = passesReasoning(model)
+  if (passback) {
     msgs = msgs.map((msg) => {
       if (msg.role !== "assistant") return msg
       if (Array.isArray(msg.content)) {
@@ -320,12 +323,19 @@ function normalizeMessages(
     })
   }
 
-  if (
-    typeof model.capabilities.interleaved === "object" &&
-    model.capabilities.interleaved.field &&
-    model.api.npm !== "@openrouter/ai-sdk-provider"
-  ) {
-    const field = model.capabilities.interleaved.field
+  // The field the reasoning goes back in: the model's own, or reasoning_content
+  // for a gateway tier served by DeepSeek. The openai-compatible package sends
+  // reasoning only when it is not empty, so an assistant message without any
+  // (a fallback answer, another tier's answer, a compaction summary) would
+  // otherwise go without the field and be refused with HTTP 400.
+  const interleavedField =
+    typeof model.capabilities.interleaved === "object" && model.capabilities.interleaved.field
+      ? model.capabilities.interleaved.field
+      : passback && model.providerID === Brand.provider.id
+        ? "reasoning_content"
+        : undefined
+  if (interleavedField && model.api.npm !== "@openrouter/ai-sdk-provider") {
+    const field = interleavedField
     return msgs.map((msg) => {
       if (msg.role === "assistant" && Array.isArray(msg.content)) {
         const reasoningParts = msg.content.filter((part: any) => part.type === "reasoning")
@@ -355,6 +365,14 @@ function normalizeMessages(
   }
 
   return msgs
+}
+
+// True when every assistant message sent to the model must carry reasoning:
+// a DeepSeek model by id, or a gateway tier the brand layer names as served by
+// DeepSeek (Brand.provider.passesReasoning, RAFIKICODE_REASONING_PASSBACK).
+export function passesReasoning(model: Pick<Provider.Model, "providerID" | "api">) {
+  if (model.api.id.toLowerCase().includes("deepseek")) return true
+  return model.providerID === Brand.provider.id && Brand.provider.passesReasoning(model.api.id)
 }
 
 function applyCaching(msgs: ModelMessage[], model: Provider.Model): ModelMessage[] {

@@ -99,31 +99,43 @@ export function marks(model: { providerID: string; api: { id: string } }, raw?: 
   return list === "all" || list.includes(model.api.id)
 }
 
-const MARKER = { cache_control: { type: "ephemeral" } }
+// The marker. ttl "1h" asks the provider to keep the entry for an hour (Anthropic; written at 2x the input price
+// instead of 1.25x); without it the provider's default of five minutes applies.
+function marker(ttl?: "5m" | "1h") {
+  return { cache_control: ttl === "1h" ? { type: "ephemeral", ttl } : { type: "ephemeral" } }
+}
 
-function withMarker(options: Record<string, any> | undefined): Record<string, any> {
-  return { ...options, openaiCompatible: { ...options?.openaiCompatible, ...MARKER } }
+function withMarker(options: Record<string, any> | undefined, ttl?: "5m" | "1h"): Record<string, any> {
+  return { ...options, openaiCompatible: { ...options?.openaiCompatible, ...marker(ttl) } }
 }
 
 // One message with the marker where the provider package reads it: on the message for a system or assistant
 // message and for plain text, on the last part for a user or tool message made of parts.
-function markMessage(msg: ModelMessage): ModelMessage {
+function markMessage(msg: ModelMessage, ttl?: "5m" | "1h"): ModelMessage {
   if (msg.role !== "system" && msg.role !== "assistant" && Array.isArray(msg.content) && msg.content.length > 0) {
     const last = msg.content[msg.content.length - 1] as { type?: string; providerOptions?: Record<string, any> }
     if (last && typeof last === "object" && last.type !== "tool-approval-request" && last.type !== "tool-approval-response") {
-      const content = [...msg.content.slice(0, -1), { ...last, providerOptions: withMarker(last.providerOptions) }]
+      const content = [...msg.content.slice(0, -1), { ...last, providerOptions: withMarker(last.providerOptions, ttl) }]
       return { ...msg, content } as ModelMessage
     }
   }
-  return { ...msg, providerOptions: withMarker(msg.providerOptions) } as ModelMessage
+  return { ...msg, providerOptions: withMarker(msg.providerOptions, ttl) } as ModelMessage
 }
 
 // Sets the cache markers for a marked tier: one at the end of the stable system text, and one on each of the last
 // two conversation messages so the conversation so far is reused on the next request. Other models: unchanged.
+// The stable marker takes the tier's time to live (Brand.provider.cacheTTL: one hour on rafiki-max), so a pause of
+// more than five minutes reads the system text and tools from the cache instead of writing them again. The rolling
+// markers keep the default: Anthropic wants entries with a longer life before those with a shorter one, which this
+// order keeps.
 export function mark<T extends ModelMessage>(msgs: T[], model: { providerID: string; api: { id: string } }, raw?: string): T[] {
   if (!marks(model, raw)) return msgs
   const stable = msgs.findLast((msg) => msg.role === "system" && !isVolatile(msg.content))
   const tail = msgs.filter((msg) => msg.role !== "system").slice(-2)
-  const targets = new Set<ModelMessage>([...(stable ? [stable] : []), ...tail])
-  return msgs.map((msg) => (targets.has(msg) ? (markMessage(msg) as T) : msg))
+  const ttl = Brand.provider.cacheTTL(model.api.id)
+  return msgs.map((msg) => {
+    if (msg === stable) return markMessage(msg, ttl) as T
+    if (tail.includes(msg)) return markMessage(msg) as T
+    return msg
+  })
 }

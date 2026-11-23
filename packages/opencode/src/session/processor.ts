@@ -18,6 +18,7 @@ import type { SessionID } from "./schema"
 import { SessionRetry } from "./retry"
 import * as RafikiCompactionReplay from "@/rafiki/compaction-replay"
 import * as RafikiTpm from "@/rafiki/tpm"
+import * as RafikiSpend from "@/rafiki/spend"
 import * as RafikiInputCap from "@/rafiki/input-cap"
 import * as RafikiGateway from "@/rafiki/gateway-errors"
 import { SessionStatus } from "./status"
@@ -471,6 +472,7 @@ const layer = Layer.effect(
             })
             ctx.assistantMessage.finish = value.reason
             ctx.assistantMessage.cost += usage.cost
+            if (RafikiGateway.isRafikiProvider(ctx.assistantMessage.providerID)) RafikiSpend.add(ctx.sessionID, usage.cost)
             ctx.assistantMessage.tokens = usage.tokens
             ctx.assistantMessage.modelID = RafikiServed.model({
               providerID: ctx.assistantMessage.providerID,
@@ -726,6 +728,24 @@ const layer = Layer.effect(
         })
         ctx.needsCompaction = false
         ctx.shouldBreak = (yield* config.get()).experimental?.continue_loop_on_deny !== true
+
+        // A session over its spend cap (rafiki/spend.ts) stops before the request.
+        const overCap = RafikiGateway.isRafikiProvider(input.model.providerID) ? RafikiSpend.refusal(ctx.sessionID) : undefined
+        if (overCap) {
+          const error = new SessionV1.APIError({
+            message: overCap,
+            statusCode: 402,
+            isRetryable: false,
+            metadata: { rafiki_code: RafikiSpend.CODE },
+          }).toObject()
+          ctx.assistantMessage.error = error
+          ctx.assistantMessage.finish = "error"
+          ctx.assistantMessage.time.completed = Date.now()
+          yield* session.updateMessage(ctx.assistantMessage)
+          yield* events.publish(Session.Event.Error, { sessionID: ctx.sessionID, error })
+          yield* status.set(ctx.sessionID, { type: "idle" })
+          return "stop"
+        }
 
         return yield* Effect.gen(function* () {
           yield* Effect.gen(function* () {

@@ -41,7 +41,12 @@ async function get(url: string, key: string, f: Fetch | undefined, timeoutMs: nu
   if (!reachable(url, Boolean(f))) return undefined
   try {
     const response = await (f ?? (fetch as Fetch))(url, {
-      headers: { authorization: `Bearer ${key}`, accept: "application/json", "X-Rafiki-Surface": Brand.surface() },
+      headers: {
+        authorization: `Bearer ${key}`,
+        accept: "application/json",
+        "X-Rafiki-Surface": Brand.surface(),
+        "user-agent": Brand.userAgent(),
+      },
       signal: AbortSignal.timeout(timeoutMs),
     })
     if (!response.ok) return undefined

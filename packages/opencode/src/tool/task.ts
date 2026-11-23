@@ -14,6 +14,9 @@ import { Effect, Exit, Schema, Scope } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Database } from "@opencode-ai/core/database/database"
+import * as RafikiSubagents from "@/rafiki/subagents"
+import * as RafikiSpend from "@/rafiki/spend"
+import { ModelV2 } from "@opencode-ai/core/model"
 
 export interface TaskPromptOps {
   cancel(sessionID: SessionID): Effect.Effect<void>
@@ -171,6 +174,9 @@ export const TaskTool = Tool.define(
           ],
         }))
 
+      // The subagent's spend counts against its parent session's cap (rafiki/spend.ts).
+      RafikiSpend.link(nextSession.id, ctx.sessionID)
+
       const msg = yield* MessageV2.get({ sessionID: ctx.sessionID, messageID: ctx.messageID }).pipe(
         Effect.provideService(Database.Service, database),
         Effect.orDie,
@@ -178,10 +184,14 @@ export const TaskTool = Tool.define(
       if (msg.info.role !== "assistant") return yield* Effect.fail(new Error("Not an assistant message"))
       const variant = msg.info.variant
 
+      // A subagent of a Rafiki AI Max session runs on Rafiki AI Pro unless its
+      // agent names a model, and at most three of them at once (rafiki/subagents.ts).
+      const parentModel = { providerID: msg.info.providerID, modelID: msg.info.modelID }
       const model = next.model ?? {
-        modelID: msg.info.modelID,
+        modelID: ModelV2.ID.make(RafikiSubagents.tier(parentModel)),
         providerID: msg.info.providerID,
       }
+      const parallel = RafikiSubagents.parallel(parentModel)
       const metadata = {
         parentSessionId: ctx.sessionID,
         sessionId: nextSession.id,
@@ -197,7 +207,8 @@ export const TaskTool = Tool.define(
       const ops = ctx.extra?.promptOps as TaskPromptOps
       if (!ops) return yield* Effect.fail(new Error("TaskTool requires promptOps in ctx.extra"))
 
-      const runTask = Effect.fn("TaskTool.runTask")(function* () {
+      const runTask = () => RafikiSubagents.limited(ctx.sessionID, parallel, runSubagent())
+      const runSubagent = Effect.fn("TaskTool.runTask")(function* () {
         const parts = yield* ops.resolvePromptParts(params.prompt)
         const result = yield* ops.prompt({
           messageID: MessageID.ascending(),

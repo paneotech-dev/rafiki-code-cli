@@ -563,19 +563,23 @@ describe("session.compaction.isOverflow", () => {
   )
 })
 
-// The compaction point (src/rafiki/context-size.ts): 150000 tokens of context on
-// the Rafiki tiers, whatever their 1M window; compaction.threshold elsewhere.
+// The compaction point (src/rafiki/context-size.ts): 100000 tokens of context on
+// rafiki-fast and rafiki-pro and 80000 on rafiki-max, whatever their 1M window;
+// compaction.threshold elsewhere.
 describe("session.compaction.isOverflow: the compaction point", () => {
   const rafiki = () => ({ ...createModel({ context: 1_000_000, output: 64_000 }), providerID: "rafiki" }) as Provider.Model
   const at = (total: number) => ({ input: total, output: 0, reasoning: 0, cache: { read: 0, write: 0 } })
 
   it.live(
-    "a Rafiki tier compacts at 150000 tokens, not near its 1M window",
+    "a Rafiki tier compacts at its point (100000, 80000 on max), not near its 1M window",
     provideTmpdirInstance(() =>
       Effect.gen(function* () {
         const compact = yield* SessionCompaction.Service
-        expect(yield* compact.isOverflow({ tokens: at(149_999), model: rafiki() })).toBe(false)
-        expect(yield* compact.isOverflow({ tokens: at(150_000), model: rafiki() })).toBe(true)
+        expect(yield* compact.isOverflow({ tokens: at(99_999), model: rafiki() })).toBe(false)
+        expect(yield* compact.isOverflow({ tokens: at(100_000), model: rafiki() })).toBe(true)
+        const max = { ...rafiki(), id: "rafiki-max" } as Provider.Model
+        expect(yield* compact.isOverflow({ tokens: at(79_999), model: max })).toBe(false)
+        expect(yield* compact.isOverflow({ tokens: at(80_000), model: max })).toBe(true)
         // Another provider keeps the window less the output reserve.
         expect(yield* compact.isOverflow({ tokens: at(150_000), model: createModel({ context: 1_000_000, output: 64_000 }) })).toBe(false)
       }),

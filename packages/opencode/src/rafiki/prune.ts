@@ -1,8 +1,13 @@
 // Pruning of old tool output: a long session sends less on every request
 // without compacting it. The rule is conservative:
 //
-// - the latest turn is never touched, and the most recent PROTECT_TOKENS of
-//   tool output before it stay in full;
+// - the latest turn is never touched between turns, and the most recent
+//   PROTECT_TOKENS of tool output before it stay in full. Inside a long turn
+//   (inTurn, checked before every request of the turn since 0.1.17-rc.3) the
+//   last KEEP_STEPS answers of the turn and their tool output stay whole and
+//   the same PROTECT_TOKENS rule applies to everything older, the turn's own
+//   earlier steps included: an agent turn of a hundred steps used to resend
+//   every output it ever read until the session was compacted;
 // - only large outputs (LARGE_TOKENS or more) are replaced;
 // - errors, shell commands that exited with a non-zero code, file edits,
 //   skills and the todo list are never replaced;
@@ -33,6 +38,8 @@ export const MINIMUM_TOKENS = 20_000
 export const LARGE_TOKENS = 500
 // The share of the compaction point (rafiki/context-size.ts) a session reaches before its first batch.
 export const FROM_SHARE = 2 / 3
+// Inside a turn: the newest answers (assistant messages) kept whole, with their tool output.
+export const KEEP_STEPS = 2
 
 // Tools whose output the model must keep seeing, whatever its size.
 export const KEPT_TOOLS: ReadonlySet<string> = new Set([
@@ -160,7 +167,7 @@ export function contextTokens(messages: SessionV1.WithParts[]) {
 
 export function select(
   messages: SessionV1.WithParts[],
-  limits: { protect?: number; minimum?: number; large?: number; from?: number } = {},
+  limits: { protect?: number; minimum?: number; large?: number; from?: number; inTurn?: boolean } = {},
 ) {
   const protect = limits.protect ?? PROTECT_TOKENS
   const minimum = limits.minimum ?? MINIMUM_TOKENS
@@ -169,6 +176,7 @@ export function select(
   let total = 0
   let pruned = 0
   let turns = 0
+  let steps = 0
   const parts: SessionV1.ToolPart[] = []
   const seen = new Set<string>()
   const edited = editedFiles(messages)
@@ -176,7 +184,9 @@ export function select(
   loop: for (let msgIndex = messages.length - 1; msgIndex >= 0; msgIndex--) {
     const msg = messages[msgIndex]
     if (msg.info.role === "user") turns++
-    if (turns < 2) {
+    if (msg.info.role === "assistant") steps++
+    const kept = limits.inTurn ? turns < 1 && steps <= KEEP_STEPS : turns < 2
+    if (kept) {
       // The latest turn is kept whole; a command or a file it ran or read again makes the older output prunable.
       for (const part of msg.parts) {
         const key = part.type === "tool" ? newestKey(part, edited) : undefined

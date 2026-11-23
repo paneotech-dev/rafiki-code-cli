@@ -19,6 +19,8 @@ import { createMockGateway } from "../brand/mock-gateway.mjs"
 const root = path.resolve(import.meta.dir, "../..")
 const KEY = "sk-cache-prefix-stub"
 const MARKER = { type: "ephemeral" }
+// The stable marker on rafiki-max lives an hour (Brand.provider.cacheTTL, since 0.1.17-rc.3).
+const STABLE_MAX = { type: "ephemeral", ttl: "1h" }
 const INSTRUCTIONS = "Project rule for the cache prefix test: keep functions short."
 
 type Body = { raw: Buffer; json: any; session?: string }
@@ -184,9 +186,9 @@ describe("one task against the mock gateway: two consecutive requests", () => {
     const [first, second] = result.task
     for (const body of result.task) {
       // The marker closes the stable prefix: it is the last field of the first message and appears nowhere before.
-      expect(body.json.messages[0].cache_control).toEqual(MARKER)
+      expect(body.json.messages[0].cache_control).toEqual(STABLE_MAX)
       const prefix = stablePrefix(body).toString("utf8")
-      expect(prefix.endsWith('"cache_control":{"type":"ephemeral"}}')).toBe(true)
+      expect(prefix.endsWith('"cache_control":{"type":"ephemeral","ttl":"1h"}}')).toBe(true)
       expect(prefix.split('"cache_control"').length - 1).toBe(1)
       expect(markerCount(body)).toBeLessThanOrEqual(4)
       expect(body.json.tools.some((tool: any) => "cache_control" in tool || "cache_control" in tool.function)).toBe(false)
@@ -274,7 +276,7 @@ describe("the pieces", () => {
     const before = JSON.stringify(msgs)
     const marked = CachePrefix.mark(msgs, max, "") as any[]
     expect(JSON.stringify(msgs)).toBe(before)
-    expect(marked[0].providerOptions).toEqual(marker)
+    expect(marked[0].providerOptions).toEqual({ openaiCompatible: { cache_control: STABLE_MAX } })
     expect(marked[1].providerOptions).toBeUndefined()
     expect(marked[2]).toEqual(msgs[2])
     // An assistant message takes it on the message, a tool message on its result part.

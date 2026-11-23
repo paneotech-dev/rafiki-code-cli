@@ -99,7 +99,12 @@ export interface Client {
 export function client(overrides: Partial<Client> = {}): Client {
   return {
     consoleURL: Brand.consoleURL(),
-    fetch: (input, init) => fetch(input, init),
+    // The Console reads the release from the user agent (its update notice, Contract.ClientUpdate).
+    fetch: (input, init) => {
+      const headers = new Headers(init?.headers)
+      if (!headers.has("user-agent")) headers.set("user-agent", Brand.userAgent())
+      return fetch(input, { ...init, headers })
+    },
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),
     ...overrides,

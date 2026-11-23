@@ -129,10 +129,22 @@ export const EXIT = {
   terminal: 7,
 } as const
 
+// Sent by the Console on the device code and /me answers when this release is
+// older than the platform's minimum (RAFIKICODE_MIN_CLI_VERSION on the
+// Console). A notice only while update_required is false.
+export interface ClientUpdate {
+  minimum_version: string
+  current_version: string
+  update_required: boolean
+  message: string
+  install?: { unix?: string; windows?: string }
+}
+
 export interface DeviceCodeResponse {
   device_code: string
   user_code: string
   verification_uri: string
+  client_update?: ClientUpdate
   verification_uri_complete?: string
   expires_in?: number
   interval?: number
@@ -168,6 +180,7 @@ export interface TokenResponse {
 export interface MeResponse {
   object?: "me"
   owner: Owner
+  client_update?: ClientUpdate
   key?: { id?: string; alias?: string; name?: string; kind?: string; created_at?: string; expires_at?: string }
   // billing_enforced is false for an organisation whose work does not stop
   // at zero (internal and staff accounts); absent on an older Console.
@@ -180,4 +193,12 @@ export interface ErrorEnvelope {
   error?: { message?: string; type?: string; code?: string; retryable?: boolean }
   ref?: string
   correlation_id?: string
+}
+
+// The line to show for a Console's update notice, or undefined. Only a
+// well formed notice whose message is text is shown.
+export function updateNotice(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") return undefined
+  const message = (value as { message?: unknown }).message
+  return typeof message === "string" && message.trim() ? message.trim() : undefined
 }

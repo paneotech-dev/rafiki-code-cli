@@ -33,6 +33,7 @@ import { ModelV2 } from "@opencode-ai/core/model"
 import { ModelStatus } from "./model-status"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { ProviderError } from "./error"
+import * as FallbackGuard from "@/rafiki/fallback-guard"
 import * as ConnectWatch from "@/rafiki/connect-watch"
 import { isRafikiProvider } from "@/rafiki/gateway-errors"
 
@@ -1851,9 +1852,10 @@ const layer = Layer.effect(
         const existing = s.sdk.get(key)
         if (existing) return existing
 
-        // A Rafiki gateway that drops the connection is reported in seconds, not minutes (rafiki/connect-watch.ts).
+        // A Rafiki gateway that drops the connection is reported in seconds, not minutes (rafiki/connect-watch.ts),
+        // and a request it refuses as malformed is not answered by its fallback model (rafiki/fallback-guard.ts).
         options["fetch"] = isRafikiProvider(model.providerID)
-          ? ConnectWatch.wrap(timeoutFetch(options))
+          ? FallbackGuard.wrap(ConnectWatch.wrap(timeoutFetch(options)))
           : timeoutFetch(options)
         delete options["chunkTimeout"]
         delete options["headerTimeout"]

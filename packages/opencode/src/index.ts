@@ -39,6 +39,7 @@ import * as Startup from "./rafiki/startup"
 import { DoctorCommand, LicensesCommand, LoginCommand, LogoutCommand, ProvidersCommand, TrustCommand, UsageCommand, WhoamiCommand, markHeadless, refuseMissingKey, refuseUnsafeCredential } from "./rafiki/cmd"
 import * as ExecTmp from "./rafiki/exec-tmp"
 import * as Autoupdate from "./rafiki/autoupdate"
+import * as Renew from "./rafiki/renew"
 import * as Workspace from "./rafiki/workspace"
 import * as Drain from "./rafiki/drain"
 
@@ -106,6 +107,8 @@ const cli = yargs(args)
     refuseUnsafeCredential(opts._[0])
     markHeadless(opts._[0])
     await refuseMissingKey(opts)
+    // A browser sign-in close to its expiry is renewed before the key is read (rafiki/renew.ts).
+    await Renew.onUse(opts._[0]).catch(() => undefined)
     // The folder doctor for the start folder: an unsafe, too big or unusable
     // folder is replaced by ~/RafikiCode (rafiki/workspace.ts).
     await Workspace.apply(opts)
