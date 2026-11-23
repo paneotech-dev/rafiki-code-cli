@@ -287,8 +287,11 @@ function expectPrefix(requests: Recorded[], tier: Tier) {
     expect(prefix).not.toContain(RafikiResume.CONTINUE_PROMPT)
     if (CachePrefix.marks({ providerID: "rafiki", api: { id: `rafiki-${tier}` } })) {
       // The marker closes the stable prefix and appears nowhere before its end.
-      expect(messages[0].cache_control).toEqual({ type: "ephemeral" })
-      expect(prefix.endsWith('"cache_control":{"type":"ephemeral"}}')).toBe(true)
+      // Its time to live is the tier's (one hour on rafiki-max since 0.1.17-rc.3).
+      const ttl = Brand.provider.cacheTTL(`rafiki-${tier}`)
+      const marker = ttl === "1h" ? { type: "ephemeral", ttl } : { type: "ephemeral" }
+      expect(messages[0].cache_control).toEqual(marker)
+      expect(prefix.endsWith(`"cache_control":${JSON.stringify(marker)}}`)).toBe(true)
       expect(prefix.split('"cache_control"')).toHaveLength(2)
     } else {
       expect(request.raw).not.toContain('"cache_control"')

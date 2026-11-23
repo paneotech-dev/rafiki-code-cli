@@ -20,11 +20,16 @@
 //     forced tool choice while thinking.
 // Then:
 //   - 2xx: the answer, from the tier asked for.
-//   - 400 or 422: returned as it is. The person sees a clear error, and no
+//   - 400, 413 or 422: returned as it is. The person sees a clear error, and no
 //     other model answers in the tier's name.
-//   - anything else (429, 402, 5xx, a dropped connection): sent once more
-//     without the switch, so the gateway's fallback chain does what it did
-//     before. An outage still ends on the next model.
+//   - 429 from the key's own limits (requests or tokens per minute, budget):
+//     returned as it is; another model would be refused the same way.
+//   - anything else (a provider's 429, 402, 5xx): sent once more without the
+//     switch, so the gateway's fallback chain does what it did before. An
+//     outage still ends on the next model.
+//   - no answer at all (refused, reset, timed out): thrown as it is. The
+//     gateway was not reached, so its fallbacks are not the question; the
+//     retry policy sends the same bytes again (rafiki/resilience.ts).
 //
 // RAFIKICODE_FALLBACK_GUARD=0 (off, false) turns the guard off: the request
 // goes out once, with the repairs, and the gateway may fall back on a 400.
@@ -39,7 +44,7 @@ export function enabled(env: Record<string, string | undefined> = process.env) {
 
 // True for a status that says the request was wrong, not the service.
 export function requestError(status: number) {
-  return status === 400 || status === 422
+  return status === 400 || status === 413 || status === 422
 }
 
 function chatURL(input: unknown) {
@@ -89,6 +94,10 @@ function withBody(init: RequestInit | undefined, body: string): RequestInit {
   return { ...init, headers, body }
 }
 
+// A 429 of the key's own limits, as LiteLLM words it ("Limit type: requests",
+// tokens per minute, max parallel requests) or as a budget refusal.
+const KEY_LIMIT = /limit type|tokens per minute|requests per minute|\btpm\b|\brpm\b|max_parallel|parallel request|budget/i
+
 // The fetch of the gateway provider, wrapped. Requests that are not a chat
 // request with a JSON body go through untouched.
 export function wrap(inner: Fetch, options: { env?: Record<string, string | undefined>; log?: (line: string) => void } = {}): Fetch {
@@ -108,16 +117,9 @@ export function wrap(inner: Fetch, options: { env?: Record<string, string | unde
 
     const plain = JSON.stringify(body)
     const guarded = JSON.stringify({ ...body, disable_fallbacks: true })
-    let first: Response
-    try {
-      first = await inner(input, withBody(init, guarded))
-    } catch (cause) {
-      // Aborted by the person or a timeout: not retried here.
-      if (init?.signal?.aborted) throw cause
-      options.log?.("no answer without fallbacks; sent again with the gateway's fallbacks")
-      return inner(input, withBody(init, plain))
-    }
+    const first = await inner(input, withBody(init, guarded))
     if (first.ok || requestError(first.status)) return first
+    if (first.status === 429 && KEY_LIMIT.test(await first.clone().text().catch(() => ""))) return first
     // Let go of the refused answer before asking again.
     await first.body?.cancel().catch(() => {})
     options.log?.(`tier answered ${first.status}; sent again with the gateway's fallbacks`)

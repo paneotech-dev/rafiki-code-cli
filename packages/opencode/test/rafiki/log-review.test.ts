@@ -128,7 +128,7 @@ describe("no fallback model for a malformed request (problem 1, second half)", (
   })
 
   test("a 400 is returned as it is: no second call, no other model", async () => {
-    for (const status of [400, 422]) {
+    for (const status of [400, 413, 422]) {
       const fake = fakeFetch([status])
       const response = await FallbackGuard.wrap(fake.fetch, { env: {} })(chat, request())
       expect(response.status).toBe(status)
@@ -136,8 +136,8 @@ describe("no fallback model for a malformed request (problem 1, second half)", (
     }
   })
 
-  test("an outage (5xx, 429, 402, a dropped connection) is sent again with the fallbacks", async () => {
-    for (const first of [503, 500, 429, 402, "throw"] as const) {
+  test("an outage (5xx, a provider's 429, 402) is sent again with the fallbacks", async () => {
+    for (const first of [503, 500, 429, 402] as const) {
       const fake = fakeFetch([first, 200])
       const response = await FallbackGuard.wrap(fake.fetch, { env: {} })(chat, request())
       expect(response.status).toBe(200)
@@ -145,6 +145,21 @@ describe("no fallback model for a malformed request (problem 1, second half)", (
       expect(fake.calls[1]!.body.disable_fallbacks).toBeUndefined()
       expect(fake.calls[1]!.body.messages[1].reasoning_content).toBe("")
     }
+  })
+
+  test("the key's own 429 and a dropped connection are not sent again here", async () => {
+    const limited = async () =>
+      new Response(JSON.stringify({ error: { message: "Rate limit exceeded. Limit type: requests. Current limit: 60" } }), { status: 429 })
+    let calls = 0
+    const counted = async () => {
+      calls++
+      return limited()
+    }
+    expect((await FallbackGuard.wrap(counted, { env: {} })(chat, request())).status).toBe(429)
+    expect(calls).toBe(1)
+    const dropped = fakeFetch(["throw", 200])
+    await expect(FallbackGuard.wrap(dropped.fetch, { env: {} })(chat, request())).rejects.toThrow("socket hang up")
+    expect(dropped.calls.length).toBe(1)
   })
 
   test("switched off, or a request that is not a chat request, goes out once", async () => {
